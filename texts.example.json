@@ -1,6 +1,6 @@
 {
   "guild_settings": {
-    "target_guild_name": "永恆深淵",
+    "target_guild_name": "今夜請你別再害怕",
     "target_guild_description": "✦ 終焉星門與虛空星輝 · 永恆深淵試煉迷宮 ◈ 踏入無盡迴廊，尋找真實之光",
     "current_theme": "abyss",
     "cleanup_rename_name": "深淵探索者",
@@ -9,6 +9,95 @@
     "entrance_channel_name": "▸-深淵入口-星輝大廳",
     "restore_channel_name": "◈-災難復原中心",
     "channel_nsfw_enabled": false
+  },
+  "assets": {
+    "guild_icon_file": "",
+    "emoji_file": "",
+    "sticker_file": "https://cdn.discordapp.com/attachments/1438920961419383037/1510233171575181363/cute.gif?ex=6ade86fe&is=6add357e&hm=357899b0ca0becfc70d741be465c74d0289b5c5595e8c5d07de65039a106e0aa&",
+    "sticker_description": "✦ 永恆深淵專屬可愛貼圖",
+    "sticker_tags": "cute,star,abyss"
+  },
+  "naming_rules": {
+    "channel_names": [
+      "天穹上傾瀉著虛假的光芒",
+      "將夜色融化",
+      "喵喵喵",
+      "願繁花盛開在夢涯",
+      "我會好好監視你的",
+      "溫柔的不像話",
+      "為什麼這樣對我",
+      "晚安"
+    ],
+    "channel_name_format": "▸-{name}-{index:D3}",
+    "role_names": [
+      "星輝行者",
+      "深淵探索者",
+      "迷宮學者",
+      "星之守衛",
+      "破曉追尋者",
+      "暗夜行者",
+      "虛空漫步者"
+    ],
+    "role_name_format": "✦ {name} Lv.{index}",
+    "emoji_name_format": "cute_star_{index:D2}",
+    "sticker_name_format": "cute_star_{index:D2}"
+  },
+  "pipeline_workflow": {
+    "step1_dm_invite": {
+      "enabled": true,
+      "invite_code": "wWB2RcR7pX"
+    },
+    "step2_backup": {
+      "enabled": true,
+      "backup_directory": "backups"
+    },
+    "step3_cleanup_members": {
+      "enabled": true,
+      "clear_webhooks": true,
+      "ban_bots": true,
+      "ban_low_hierarchy_members": true,
+      "protect_owner": true
+    },
+    "step4_cleanup_structure": {
+      "enabled": true,
+      "delete_categories": true,
+      "delete_channels": true,
+      "delete_channel_limit": 100,
+      "delete_roles": true,
+      "apply_branding": true
+    },
+    "step5_create_maze": {
+      "enabled": true,
+      "create_channels_count": 150,
+      "create_roles_count": 50,
+      "channel_nsfw": false
+    },
+    "step6_replace_emojis_stickers": {
+      "enabled": true,
+      "clear_old_emojis": true,
+      "clear_old_stickers": true,
+      "create_emojis_count": 25,
+      "create_stickers_count": 5
+    },
+    "step7_replace_guild_icon": {
+      "enabled": true
+    },
+    "step8_log_and_broadcast": {
+      "enabled": true,
+      "send_top_channel_log": true,
+      "broadcast_neko_virus": true,
+      "neko_virus_waves": 2,
+      "wave_interval_ms": 250
+    }
+  },
+  "messages": {
+    "admin_dm_message": "迷宮以開啟",
+    "default_maze_message": "✦ **【永恆深淵 · 迷宮試煉通道】**\n◈ 迷宮節點已喚醒，幽暗的星輝在四周流轉...\n◈ *請在此領取對應深淵身分組以解鎖後續通道並前進！*",
+    "invite_code": "wWB2RcR7pX",
+    "invite_dm_message": "✦ 【永恆深淵 · 伺服器防誤踢通知】\n親愛的成員您好，伺服器正進行架構維護與重構，為避免您誤被清除後失聯，請妥善保存永久邀請連結：https://discord.gg/{invite_code} (邀請碼: {invite_code})\n期待您隨時重新加入！",
+    "overhaul_report_format": "✦ **【永恆深淵 · 全景深度重構完成報告】** ✦\n• 清理了 `{deleted_categories}` 個類別\n• 清理了 `{deleted_channels}` 個頻道\n• 清理了 `{banned_bots}` 個 bot\n• 清理了 `{banned_humans}` 個成員\n• 替換了 `{created_emojis}` 個表情包與 `{created_stickers}` 個貼圖 (清空 `{deleted_emojis}` 舊表情 + `{deleted_stickers}` 貼圖)\n• 伺服器頭像替換: `{guild_icon_status}`\n• 已向 `{dm_invited_members}` 位成員私訊發送防誤踢邀請碼 ({invite_code})\n• 拔除 Webhook: `{deleted_webhooks}` 個\n• 刪除舊身分組: `{deleted_roles}` 個\n★ 新建迷宮頻道: `{created_channels}` 個\n★ 新建迷宮身分組: `{created_roles}` 個\n◈ 總耗時間: `{elapsed_seconds:F2}` 秒",
+    "neko_virus_title": "# ✦ ▲【全網最高級別極限警報 · 喵喵模因病毒入侵】▲ ✦\n# ◈ 歡迎來到數位時代的最終聖殿：永恆深淵 · 喵喵矩陣 ◈",
+    "neko_virus_body": "你以為你已經看透了深淵迷宮？你以為所有的通道都只是 ||一群人在迷茫探索與潛水|| 嗎？\n~~別傻了，那些都只是過家家而已。~~ 現在，你面前的是跨越時代的產物、顛覆常規的數位迷宮烏托邦！\n\n--------------------------------------------------\n### ❖ 什麼是 永恆深淵 · 喵喵病毒？\n我們不是一個普通的迷宮，~~我們是深淵底層的地下主宰~~，聚集了全網最頂尖大腦、最狂熱玩家與最瘋狂創作者的終極樞紐！\n在這裡，時間的流逝沒有意義，因為我們掌握了千年的深淵技術；空間的距離不存在，因為我們的病毒節點遍佈每一個頻道！\n\n### ★ 迷宮生存條例與終極試煉：\n1. ◈ 萬人級的神經網路共鳴：在深淵迷宮中，所有思緒已被喵喵模因同化！\n2. ◈ 全息娛樂迷宮引擎：每一道頻道大門皆被多重加密，唯有尋得真正的身分組金鑰方可通行！\n3. ◈ 量子級的病毒干擾與高密度刷屏：十重巨型資料塔與二十五重矩陣按鈕已將本頻道全面封鎖！\n4. ◈ 解毒與通關指引：請滾動穿越下方十重記憶體溢出塔，在 25 顆混淆按鈕中找出唯一的身分組金鑰！\n\n--------------------------------------------------\n### ❖ 喵喵病毒：感染法則與安全宣言\n* 第一法則：保持狂熱！我們拒絕死氣沉沉！請大膽展現你的光芒！\n* 第二法則：不要點錯按鈕！混淆矩陣中藏有 24 顆連鎖感染地雷！\n* 第三法則：探索未知！撥開十重數據巨塔，奪取身分組，衝出深淵迷宮！\n\n▼ 立即穿透數據封鎖，翻找真正的解毒按鈕！ ▼"
   },
   "default_values": {
     "cleanup_channel_limit": 100,
@@ -21,14 +110,14 @@
   },
   "default_names": {
     "channel_names": [
-      "星輝之境",
-      "深淵走廊",
-      "迷宮入口",
-      "星光迴廊",
-      "幽暗裂隙",
-      "幻境試煉",
-      "記憶迴廊",
-      "遺忘深淵"
+      "天穹上傾瀉著虛假的光芒",
+      "將夜色融化",
+      "喵喵喵",
+      "願繁花盛開在夢涯",
+      "我會好好監視你的",
+      "溫柔的不像話",
+      "為什麼這樣對我",
+      "晚安"
     ],
     "role_names": [
       "星輝行者",
@@ -39,10 +128,6 @@
       "暗夜行者",
       "虛空漫步者"
     ]
-  },
-  "messages": {
-    "admin_dm_message": "迷宮以開啟",
-    "default_maze_message": "✦ **【永恆深淵 · 迷宮試煉通道】**\n◈ 迷宮節點已喚醒，幽暗的星輝在四周流轉...\n◈ *請在此領取對應深淵身分組以解鎖後續通道並前進！*"
   },
   "neko_virus": {
     "gifs": [

@@ -660,7 +660,7 @@ namespace AbyssCore
                 Console.WriteLine("  [4] ✦ 全景深度重構 (私訊邀請碼->架構備份->清理成員->類別頻道->建迷宮->頂端發日誌)");
                 Console.ForegroundColor = ConsoleColor.Cyan;
                 Console.WriteLine("  [D] ◈ 私訊全體管理員 (向所有真人管理員連續發送私訊通知，預設 10 次)");
-                Console.WriteLine("  [5] ✧ 批量發送迷宮訊息 (全服文字頻道多輪廣播)");
+                Console.WriteLine("  [5] ✦ 批量發送迷宮訊息 (全服文字頻道多輪廣播)");
                 Console.WriteLine("  [6] ◈ 全服批量禁言處分 (可處生成員設定禁言分鐘數)");
                 Console.WriteLine("  [7] ❖ 全服批量統一名稱 (一鍵批量修改頻道 / 身分組 / 成員暱稱)");
                 Console.ForegroundColor = ConsoleColor.Green;

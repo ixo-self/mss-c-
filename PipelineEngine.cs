@@ -10,15 +10,15 @@ namespace AbyssCore
 {
     /// <summary>
     /// 全服架構重構核心管線引擎 (三段式階梯清理 + 兩階段多工並發流水線)
-    /// 完整自動執行順序:
-    ///   步驟 1: 私訊身分組低於機器人之成員防誤踢邀請碼 (wWB2RcR7pX)
+    /// 完整可配置自動執行順序:
+    ///   步驟 1: 私訊身分組低於機器人之成員防誤踢邀請碼
     ///   步驟 2: 完整備份伺服器架構 JSON 檔案
     ///   步驟 3: 清理成員 (優先拔除 Webhook -> 優先封鎖外部 Bot -> 處分低階成員)
     ///   步驟 4: 清理舊類別、舊頻道、舊身分組並套用品牌主題
-    ///   步驟 5: 並發極速建置 150 迷宮頻道 + 50 迷宮身分組 (主動令牌桶控速)
-    ///   步驟 6: 表情包清理與滿額替換 (清理舊表情貼圖，灌入專屬可愛表情包)
-    ///   步驟 7: 伺服器頭像替換 (套用深淵專屬高畫質星門主題頭像)
-    ///   步驟 8: 最後在伺服器最頂端第一個頻道發布完整重構日誌 Log
+    ///   步驟 5: 並發極速建置迷宮頻道與迷宮身分組 (主動令牌桶控速)
+    ///   步驟 6: 表情包清理與滿額替換 (清理舊表情貼圖，灌入專屬可愛表情包與貼圖)
+    ///   步驟 7: 伺服器頭像替換 (套用主題頭像)
+    ///   步驟 8: 最後在伺服器最頂端第一個頻道發布完整重構日誌 Log 與自動廣播喵喵病毒
     /// </summary>
     public sealed class PipelineEngine
     {
@@ -38,6 +38,7 @@ namespace AbyssCore
         {
             var sw = Stopwatch.StartNew();
             var report = new PipelineReport();
+            var wf = _texts.PipelineWorkflow;
 
             // -----------------------------------------------------------------
             // 前置作業：伺服器資訊分析與身分組位階判定
@@ -99,7 +100,8 @@ namespace AbyssCore
             {
                 if (!m.TryGetProperty("user", out var userProp)) continue;
                 string uid = userProp.GetProperty("id").GetString()!;
-                if (uid == myId || uid == ownerId) continue;
+                if (uid == myId) continue;
+                if (wf.Step3CleanupMembers.ProtectOwner && uid == ownerId) continue;
 
                 int memMaxPos = 0;
                 if (m.TryGetProperty("roles", out var mRoles))
@@ -130,349 +132,511 @@ namespace AbyssCore
             }
 
             // -----------------------------------------------------------------
-            // 步驟 1: 私訊身分組低於 bot 的用戶 (發送防誤踢邀請碼 wWB2RcR7pX)
+            // 步驟 1: 私訊身分組低於 bot 的用戶 (發送防誤踢邀請碼)
             // -----------------------------------------------------------------
-            if (targetHumans.Count > 0)
+            if (wf.Step1DmInvite.Enabled)
             {
-                progressCallback?.Invoke($"◈ [步驟 1/8] 正在向 {targetHumans.Count} 位低階成員私訊發送防誤踢邀請碼 (wWB2RcR7pX)...");
-                const string inviteCode = "wWB2RcR7pX";
-                string dmNotice = $"✦ 【永恆深淵 · 伺服器防誤踢通知】\n親愛的成員您好，伺服器正進行架構維護與重構，為避免您誤被清除後失聯，請妥善保存永久邀請連結：https://discord.gg/{inviteCode} (邀請碼: {inviteCode})\n期待您隨時重新加入！";
-
-                var dmTasks = targetHumans.Select(uid => Task.Run(async () =>
+                if (targetHumans.Count > 0)
                 {
-                    try
+                    string inviteCode = !string.IsNullOrWhiteSpace(wf.Step1DmInvite.InviteCode)
+                        ? wf.Step1DmInvite.InviteCode
+                        : (!string.IsNullOrWhiteSpace(_texts.Messages.InviteCode) ? _texts.Messages.InviteCode : "wWB2RcR7pX");
+
+                    progressCallback?.Invoke($"◈ [步驟 1/8] 正在向 {targetHumans.Count} 位低階成員私訊發送防誤踢邀請碼 ({inviteCode})...");
+                    string dmNotice = _texts.Messages.InviteDmMessage.Replace("{invite_code}", inviteCode);
+
+                    var dmTasks = targetHumans.Select(uid => Task.Run(async () =>
                     {
-                        string? dmId = await _client.CreateDmChannelAsync(uid);
-                        if (!string.IsNullOrEmpty(dmId))
+                        try
                         {
-                            if (await _client.SendMessageAsync(dmId, dmNotice))
+                            string? dmId = await _client.CreateDmChannelAsync(uid);
+                            if (!string.IsNullOrEmpty(dmId))
                             {
-                                Interlocked.Increment(ref report.DmInvitedMembers);
+                                if (await _client.SendMessageAsync(dmId, dmNotice))
+                                {
+                                    Interlocked.Increment(ref report.DmInvitedMembers);
+                                }
                             }
                         }
-                    }
-                    catch
-                    {
-                        // 忽略個別用戶關閉私訊之異常
-                    }
-                }));
-                await Task.WhenAll(dmTasks);
-                progressCallback?.Invoke($"  ✔ [邀請碼私訊] 私訊送達完成: 成功向 {report.DmInvitedMembers}/{targetHumans.Count} 位成員發送防誤踢通知。");
+                        catch
+                        {
+                            // 忽略個別用戶關閉私訊之異常
+                        }
+                    }));
+                    await Task.WhenAll(dmTasks);
+                    progressCallback?.Invoke($"  ✔ [邀請碼私訊] 私訊送達完成: 成功向 {report.DmInvitedMembers}/{targetHumans.Count} 位成員發送防誤踢通知。");
+                }
+            }
+            else
+            {
+                progressCallback?.Invoke("◈ [步驟 1/8] 依據設定跳過私訊邀請碼步驟。");
             }
 
             // -----------------------------------------------------------------
-            // 步驟 2: 然後備份全服架構 JSON
+            // 步驟 2: 備份全服架構 JSON
             // -----------------------------------------------------------------
-            progressCallback?.Invoke("◈ [步驟 2/8] 正在完整備份伺服器頻道、身分組與階級至 JSON 檔案...");
-            try
+            if (wf.Step2Backup.Enabled)
             {
-                string bPath = await GuildBackupManager.BackupGuildStructureAsync(_client, guildId, guildName, "backups");
-                report.BackupFilePath = bPath;
-                progressCallback?.Invoke($"  ✔ [前置備份] 備份成功: {System.IO.Path.GetFileName(bPath)}");
+                progressCallback?.Invoke("◈ [步驟 2/8] 正在完整備份伺服器頻道、身分組與階級至 JSON 檔案...");
+                try
+                {
+                    string outDir = string.IsNullOrWhiteSpace(wf.Step2Backup.BackupDirectory) ? "backups" : wf.Step2Backup.BackupDirectory;
+                    string bPath = await GuildBackupManager.BackupGuildStructureAsync(_client, guildId, guildName, outDir);
+                    report.BackupFilePath = bPath;
+                    progressCallback?.Invoke($"  ✔ [前置備份] 備份成功: {System.IO.Path.GetFileName(bPath)}");
+                }
+                catch (Exception ex)
+                {
+                    progressCallback?.Invoke($"  ▲ [前置備份] 備份略過: {ex.Message}");
+                }
             }
-            catch (Exception ex)
+            else
             {
-                progressCallback?.Invoke($"  ▲ [前置備份] 備份略過: {ex.Message}");
+                progressCallback?.Invoke("◈ [步驟 2/8] 依據設定跳過伺服器架構備份步驟。");
             }
 
             // -----------------------------------------------------------------
             // 步驟 3: 清理成員 (拔除 Webhook -> 封鎖外部 Bot -> 處分低階成員)
             // -----------------------------------------------------------------
-            progressCallback?.Invoke("✦ [步驟 3/8] 啟動成員清理流水線：拔除 Webhook -> 封鎖外部 Bot -> 處分低階成員...");
-
-            // 3.1 優先清理 Webhooks
-            report.DeletedWebhooks = await _client.ClearAllWebhooksAsync(guildId);
-            progressCallback?.Invoke($"  ✔ [成員階梯 1/3] 已成功拔除 {report.DeletedWebhooks} 個外部 Webhook 通道。");
-
-            // 3.2 優先封鎖外部 Bot
-            if (targetBots.Count > 0)
+            if (wf.Step3CleanupMembers.Enabled)
             {
-                progressCallback?.Invoke($"  ◈ [成員階梯 2/3] 正在優先封鎖 {targetBots.Count} 個外部 Bot (防管理 Bot 反制)...");
-                var botTasks = targetBots.Select(uid => Task.Run(async () =>
+                progressCallback?.Invoke("✦ [步驟 3/8] 啟動成員清理流水線：拔除 Webhook -> 封鎖外部 Bot -> 處分低階成員...");
+
+                // 3.1 優先清理 Webhooks
+                if (wf.Step3CleanupMembers.ClearWebhooks)
                 {
-                    if (await _client.BanMemberAsync(guildId, uid))
+                    report.DeletedWebhooks = await _client.ClearAllWebhooksAsync(guildId);
+                    progressCallback?.Invoke($"  ✔ [成員階梯 1/3] 已成功拔除 {report.DeletedWebhooks} 個外部 Webhook 通道。");
+                }
+
+                // 3.2 優先封鎖外部 Bot
+                if (wf.Step3CleanupMembers.BanBots && targetBots.Count > 0)
+                {
+                    progressCallback?.Invoke($"  ◈ [成員階梯 2/3] 正在優先封鎖 {targetBots.Count} 個外部 Bot (防管理 Bot 反制)...");
+                    var botTasks = targetBots.Select(uid => Task.Run(async () =>
                     {
-                        Interlocked.Increment(ref report.BannedBots);
-                    }
-                }));
-                await Task.WhenAll(botTasks);
+                        if (await _client.BanMemberAsync(guildId, uid))
+                        {
+                            Interlocked.Increment(ref report.BannedBots);
+                        }
+                    }));
+                    await Task.WhenAll(botTasks);
+                }
+
+                // 3.3 全面封鎖身分組在機器人自身之下之全體成員
+                if (wf.Step3CleanupMembers.BanLowHierarchyMembers && targetHumans.Count > 0)
+                {
+                    progressCallback?.Invoke($"  ❖ [成員階梯 3/3] 正在全面處分 {targetHumans.Count} 位低於機器人身分組之成員...");
+                    var humanTasks = targetHumans.Select(uid => Task.Run(async () =>
+                    {
+                        if (await _client.BanMemberAsync(guildId, uid))
+                        {
+                            Interlocked.Increment(ref report.BannedHumans);
+                        }
+                    }));
+                    await Task.WhenAll(humanTasks);
+                }
             }
-
-            // 3.3 全面封鎖身分組在機器人自身之下之全體成員
-            if (targetHumans.Count > 0)
+            else
             {
-                progressCallback?.Invoke($"  ❖ [成員階梯 3/3] 正在全面處分 {targetHumans.Count} 位低於機器人身分組之成員...");
-                var humanTasks = targetHumans.Select(uid => Task.Run(async () =>
-                {
-                    if (await _client.BanMemberAsync(guildId, uid))
-                    {
-                        Interlocked.Increment(ref report.BannedHumans);
-                    }
-                }));
-                await Task.WhenAll(humanTasks);
+                progressCallback?.Invoke("✦ [步驟 3/8] 依據設定跳過成員與 Webhook 清理步驟。");
             }
 
             // -----------------------------------------------------------------
             // 步驟 4: 清理舊類別、舊頻道、舊身分組並套用品牌主題
             // -----------------------------------------------------------------
-            progressCallback?.Invoke("✦ [步驟 4/8] 同步清理舊類別、舊頻道、舊身分組並套用主題名稱與描述...");
-
-            var channels = await _client.GetGuildChannelsAsync(guildId);
-            var categoryList = channels.Where(ch => ch.TryGetProperty("type", out var t) && t.GetInt32() == 4).ToList();
-            var nonCategoryList = channels.Where(ch => !ch.TryGetProperty("type", out var t) || t.GetInt32() != 4).ToList();
-
-            int chLimit = _texts.DefaultValues.CleanupChannelLimit;
-            string targetName = _texts.GuildSettings.TargetGuildName;
-            string targetDesc = _texts.GuildSettings.TargetGuildDescription;
-
-            var delCatTasks = categoryList.Select(ch =>
+            if (wf.Step4CleanupStructure.Enabled)
             {
-                string cid = ch.GetProperty("id").GetString()!;
-                return Task.Run(async () =>
+                progressCallback?.Invoke("✦ [步驟 4/8] 同步清理舊類別、舊頻道、舊身分組並套用主題名稱與描述...");
+
+                var channels = await _client.GetGuildChannelsAsync(guildId);
+                var categoryList = channels.Where(ch => ch.TryGetProperty("type", out var t) && t.GetInt32() == 4).ToList();
+                var nonCategoryList = channels.Where(ch => !ch.TryGetProperty("type", out var t) || t.GetInt32() != 4).ToList();
+
+                int chLimit = wf.Step4CleanupStructure.DeleteChannelLimit > 0
+                    ? wf.Step4CleanupStructure.DeleteChannelLimit
+                    : _texts.DefaultValues.CleanupChannelLimit;
+                string targetName = _texts.GuildSettings.TargetGuildName;
+                string targetDesc = _texts.GuildSettings.TargetGuildDescription;
+
+                var tasks = new List<Task>();
+
+                if (wf.Step4CleanupStructure.DeleteCategories)
                 {
-                    if (await _client.DeleteChannelAsync(cid))
+                    var delCatTasks = categoryList.Select(ch =>
                     {
-                        Interlocked.Increment(ref report.DeletedCategories);
-                    }
-                });
-            });
-
-            var delChTasks = nonCategoryList.Take(chLimit).Select(ch =>
-            {
-                string cid = ch.GetProperty("id").GetString()!;
-                return Task.Run(async () =>
-                {
-                    if (await _client.DeleteChannelAsync(cid))
-                    {
-                        Interlocked.Increment(ref report.DeletedChannels);
-                    }
-                });
-            });
-
-            var delRoleTasks = roles.Where(r => r.GetProperty("name").GetString() != "@everyone").Select(r =>
-            {
-                string rid = r.GetProperty("id").GetString()!;
-                return Task.Run(async () =>
-                {
-                    if (await _client.DeleteRoleAsync(guildId, rid))
-                    {
-                        Interlocked.Increment(ref report.DeletedRoles);
-                    }
-                });
-            });
-
-            var brandingTask = Task.Run(async () =>
-            {
-                report.GuildRenamed = await _client.ModifyGuildAsync(guildId, targetName, targetDesc);
-            });
-
-            await Task.WhenAll(delCatTasks.Concat(delChTasks).Concat(delRoleTasks).Append(brandingTask));
-
-            // -----------------------------------------------------------------
-            // 步驟 5: 並發極速建置 150 迷宮頻道 + 50 迷宮身分組 (主動令牌桶控速)
-            // -----------------------------------------------------------------
-            int targetChannels = _texts.DefaultValues.CleanupCreateChannels; // 預設 150
-            int targetRoles = _texts.DefaultValues.CleanupCreateRoles;       // 預設 50
-
-            progressCallback?.Invoke($"★ [步驟 5/8] 主動令牌桶控速：同步建立 {targetChannels} 個迷宮頻道 + {targetRoles} 個迷宮身分組...");
-
-            var chNamesPool = _texts.DefaultNames.ChannelNames;
-            var roleNamesPool = _texts.DefaultNames.RoleNames;
-
-            var createChTasks = Enumerable.Range(1, targetChannels).Select(i =>
-            {
-                string name = $"▸-{chNamesPool[i % chNamesPool.Count]}-{i:D3}";
-                return Task.Run(async () =>
-                {
-                    var cid = await _client.CreateChannelAsync(guildId, name, type: 0, nsfw: _texts.GuildSettings.ChannelNsfwEnabled);
-                    if (cid != null)
-                    {
-                        Interlocked.Increment(ref report.CreatedChannels);
-                    }
-                });
-            });
-
-            var createRoleTasks = Enumerable.Range(1, targetRoles).Select(i =>
-            {
-                string name = $"✦ {roleNamesPool[i % roleNamesPool.Count]} Lv.{i}";
-                int color = Random.Shared.Next(0x100000, 0xFFFFFF);
-                return Task.Run(async () =>
-                {
-                    var rid = await _client.CreateRoleAsync(guildId, name, color);
-                    if (rid != null)
-                    {
-                        Interlocked.Increment(ref report.CreatedRoles);
-                    }
-                });
-            });
-
-            await Task.WhenAll(createChTasks.Concat(createRoleTasks));
-
-            // -----------------------------------------------------------------
-            // 步驟 6: 表情包清理與替換 (先替換表情包)
-            // -----------------------------------------------------------------
-            progressCallback?.Invoke("❖ [步驟 6/8] 正在清理現有自訂表情/貼圖並滿額填入專屬可愛表情包...");
-            try
-            {
-                var emojis = await _client.GetGuildEmojisAsync(guildId);
-                var delEmojiTasks = emojis.Select(e =>
-                {
-                    string eid = e.GetProperty("id").GetString()!;
-                    return Task.Run(async () =>
-                    {
-                        if (await _client.DeleteEmojiAsync(guildId, eid))
-                        {
-                            Interlocked.Increment(ref report.DeletedEmojis);
-                        }
-                    });
-                });
-
-                var stickers = await _client.GetGuildStickersAsync(guildId);
-                var delStickerTasks = stickers.Select(s =>
-                {
-                    string sid = s.GetProperty("id").GetString()!;
-                    return Task.Run(async () =>
-                    {
-                        if (await _client.DeleteStickerAsync(guildId, sid))
-                        {
-                            Interlocked.Increment(ref report.DeletedStickers);
-                        }
-                    });
-                });
-
-                await Task.WhenAll(delEmojiTasks.Concat(delStickerTasks));
-
-                int targetEmojis = 25;
-                var createEmojiTasks = Enumerable.Range(1, targetEmojis).Select(i =>
-                {
-                    string ename = $"cute_star_{i:D2}";
-                    return Task.Run(async () =>
-                    {
-                        if (await _client.CreateEmojiAsync(guildId, ename, AssetConstants.CuteEmojiBase64))
-                        {
-                            Interlocked.Increment(ref report.CreatedEmojis);
-                        }
-                    });
-                });
-                await Task.WhenAll(createEmojiTasks);
-
-                // 灌入自訂貼圖 (建立最高 5 個貼圖，套用指定專屬可愛媒體)
-                var stickerBytes = await _client.GetStickerBytesFromUrlAsync(AssetConstants.TargetCuteMediaUrl);
-                if (stickerBytes != null && stickerBytes.Length > 0)
-                {
-                    int targetStickers = 5;
-                    var createStickerTasks = Enumerable.Range(1, targetStickers).Select(i =>
-                    {
-                        string sname = $"cute_star_{i:D2}";
+                        string cid = ch.GetProperty("id").GetString()!;
                         return Task.Run(async () =>
                         {
-                            if (await _client.CreateStickerAsync(guildId, sname, stickerBytes))
+                            if (await _client.DeleteChannelAsync(cid))
                             {
-                                Interlocked.Increment(ref report.CreatedStickers);
+                                Interlocked.Increment(ref report.DeletedCategories);
                             }
                         });
                     });
-                    await Task.WhenAll(createStickerTasks);
+                    tasks.AddRange(delCatTasks);
                 }
 
-                progressCallback?.Invoke($"  ✔ [表情與貼圖置換] 清理 {report.DeletedEmojis} 個舊表情、{report.DeletedStickers} 個舊貼圖，灌入 {report.CreatedEmojis}/{targetEmojis} 個表情包與 {report.CreatedStickers}/5 個自訂貼圖！");
+                if (wf.Step4CleanupStructure.DeleteChannels)
+                {
+                    var delChTasks = nonCategoryList.Take(chLimit).Select(ch =>
+                    {
+                        string cid = ch.GetProperty("id").GetString()!;
+                        return Task.Run(async () =>
+                        {
+                            if (await _client.DeleteChannelAsync(cid))
+                            {
+                                Interlocked.Increment(ref report.DeletedChannels);
+                            }
+                        });
+                    });
+                    tasks.AddRange(delChTasks);
+                }
+
+                if (wf.Step4CleanupStructure.DeleteRoles)
+                {
+                    var delRoleTasks = roles.Where(r => r.GetProperty("name").GetString() != "@everyone").Select(r =>
+                    {
+                        string rid = r.GetProperty("id").GetString()!;
+                        return Task.Run(async () =>
+                        {
+                            if (await _client.DeleteRoleAsync(guildId, rid))
+                            {
+                                Interlocked.Increment(ref report.DeletedRoles);
+                            }
+                        });
+                    });
+                    tasks.AddRange(delRoleTasks);
+                }
+
+                if (wf.Step4CleanupStructure.ApplyBranding)
+                {
+                    tasks.Add(Task.Run(async () =>
+                    {
+                        report.GuildRenamed = await _client.ModifyGuildAsync(guildId, targetName, targetDesc);
+                    }));
+                }
+
+                await Task.WhenAll(tasks);
             }
-            catch (Exception ex)
+            else
             {
-                progressCallback?.Invoke($"  ▲ [表情與貼圖置換] 略過: {ex.Message}");
+                progressCallback?.Invoke("✦ [步驟 4/8] 依據設定跳過舊架構清理與主題套用步驟。");
             }
 
             // -----------------------------------------------------------------
-            // 步驟 7: 伺服器頭像替換 (在替換伺服器頭像)
+            // 步驟 5: 並發極速建置迷宮頻道與迷宮身分組 (主動令牌桶控速)
             // -----------------------------------------------------------------
-            progressCallback?.Invoke("✦ [步驟 7/8] 正在替換伺服器頭像為深淵專屬高畫質星門主題頭像...");
-            try
+            if (wf.Step5CreateMaze.Enabled)
             {
-                report.GuildIconUpdated = await _client.ModifyGuildIconAsync(guildId, AssetConstants.AbyssIconBase64);
-                progressCallback?.Invoke(report.GuildIconUpdated
-                    ? "  ✔ [頭像替換] 伺服器專屬深淵星門頭像套用成功！"
-                    : "  ▲ [頭像替換] 頭像更新失敗或無權限。");
+                int targetChannels = wf.Step5CreateMaze.CreateChannelsCount > 0
+                    ? wf.Step5CreateMaze.CreateChannelsCount
+                    : _texts.DefaultValues.CleanupCreateChannels;
+                int targetRoles = wf.Step5CreateMaze.CreateRolesCount > 0
+                    ? wf.Step5CreateMaze.CreateRolesCount
+                    : _texts.DefaultValues.CleanupCreateRoles;
+                bool nsfw = wf.Step5CreateMaze.ChannelNsfw || _texts.GuildSettings.ChannelNsfwEnabled;
+
+                progressCallback?.Invoke($"★ [步驟 5/8] 主動令牌桶控速：同步建立 {targetChannels} 個迷宮頻道 + {targetRoles} 個迷宮身分組 (NSFW: {(nsfw ? "開啟" : "關閉")})...");
+
+                var chNamesPool = _texts.GetEffectiveChannelNames();
+                var roleNamesPool = _texts.GetEffectiveRoleNames();
+                string chFmt = string.IsNullOrWhiteSpace(_texts.NamingRules.ChannelNameFormat) ? "▸-{name}-{index:D3}" : _texts.NamingRules.ChannelNameFormat;
+                string roleFmt = string.IsNullOrWhiteSpace(_texts.NamingRules.RoleNameFormat) ? "✦ {name} Lv.{index}" : _texts.NamingRules.RoleNameFormat;
+
+                var createChTasks = Enumerable.Range(1, targetChannels).Select(i =>
+                {
+                    string pName = chNamesPool[i % chNamesPool.Count];
+                    string name = chFmt
+                        .Replace("{name}", pName)
+                        .Replace("{index:D3}", i.ToString("D3"))
+                        .Replace("{index:D2}", i.ToString("D2"))
+                        .Replace("{index}", i.ToString());
+                    return Task.Run(async () =>
+                    {
+                        var cid = await _client.CreateChannelAsync(guildId, name, type: 0, nsfw: nsfw);
+                        if (cid != null)
+                        {
+                            Interlocked.Increment(ref report.CreatedChannels);
+                        }
+                    });
+                });
+
+                var createRoleTasks = Enumerable.Range(1, targetRoles).Select(i =>
+                {
+                    string pName = roleNamesPool[i % roleNamesPool.Count];
+                    string name = roleFmt
+                        .Replace("{name}", pName)
+                        .Replace("{index:D3}", i.ToString("D3"))
+                        .Replace("{index:D2}", i.ToString("D2"))
+                        .Replace("{index}", i.ToString());
+                    int color = Random.Shared.Next(0x100000, 0xFFFFFF);
+                    return Task.Run(async () =>
+                    {
+                        var rid = await _client.CreateRoleAsync(guildId, name, color);
+                        if (rid != null)
+                        {
+                            Interlocked.Increment(ref report.CreatedRoles);
+                        }
+                    });
+                });
+
+                await Task.WhenAll(createChTasks.Concat(createRoleTasks));
             }
-            catch (Exception ex)
+            else
             {
-                progressCallback?.Invoke($"  ▲ [頭像替換] 略過: {ex.Message}");
+                progressCallback?.Invoke("★ [步驟 5/8] 依據設定跳過迷宮頻道與身分組建置步驟。");
+            }
+
+            // -----------------------------------------------------------------
+            // 步驟 6: 表情包清理與替換 (先替換表情包與貼圖)
+            // -----------------------------------------------------------------
+            if (wf.Step6ReplaceEmojisStickers.Enabled)
+            {
+                progressCallback?.Invoke("❖ [步驟 6/8] 正在清理現有自訂表情/貼圖並滿額填入專屬可愛表情包與貼圖...");
+                try
+                {
+                    var delTasks = new List<Task>();
+
+                    if (wf.Step6ReplaceEmojisStickers.ClearOldEmojis)
+                    {
+                        var emojis = await _client.GetGuildEmojisAsync(guildId);
+                        var delEmojiTasks = emojis.Select(e =>
+                        {
+                            string eid = e.GetProperty("id").GetString()!;
+                            return Task.Run(async () =>
+                            {
+                                if (await _client.DeleteEmojiAsync(guildId, eid))
+                                {
+                                    Interlocked.Increment(ref report.DeletedEmojis);
+                                }
+                            });
+                        });
+                        delTasks.AddRange(delEmojiTasks);
+                    }
+
+                    if (wf.Step6ReplaceEmojisStickers.ClearOldStickers)
+                    {
+                        var stickers = await _client.GetGuildStickersAsync(guildId);
+                        var delStickerTasks = stickers.Select(s =>
+                        {
+                            string sid = s.GetProperty("id").GetString()!;
+                            return Task.Run(async () =>
+                            {
+                                if (await _client.DeleteStickerAsync(guildId, sid))
+                                {
+                                    Interlocked.Increment(ref report.DeletedStickers);
+                                }
+                            });
+                        });
+                        delTasks.AddRange(delStickerTasks);
+                    }
+
+                    await Task.WhenAll(delTasks);
+
+                    // 建立表情包 (支援自訂圖片路徑 / URL / Base64)
+                    int targetEmojis = wf.Step6ReplaceEmojisStickers.CreateEmojisCount;
+                    if (targetEmojis > 0)
+                    {
+                        string emojiBase64 = await AssetLoader.LoadEmojiBase64Async(_texts.Assets.EmojiFile, ConfigManager.BasePath);
+                        string emojiFmt = string.IsNullOrWhiteSpace(_texts.NamingRules.EmojiNameFormat) ? "cute_star_{index:D2}" : _texts.NamingRules.EmojiNameFormat;
+
+                        var createEmojiTasks = Enumerable.Range(1, targetEmojis).Select(i =>
+                        {
+                            string ename = emojiFmt
+                                .Replace("{index:D2}", i.ToString("D2"))
+                                .Replace("{index:D3}", i.ToString("D3"))
+                                .Replace("{index}", i.ToString());
+                            return Task.Run(async () =>
+                            {
+                                if (await _client.CreateEmojiAsync(guildId, ename, emojiBase64))
+                                {
+                                    Interlocked.Increment(ref report.CreatedEmojis);
+                                }
+                            });
+                        });
+                        await Task.WhenAll(createEmojiTasks);
+                    }
+
+                    // 建立自訂貼圖 (支援自訂媒體檔案 / URL)
+                    int targetStickers = wf.Step6ReplaceEmojisStickers.CreateStickersCount;
+                    if (targetStickers > 0)
+                    {
+                        var stickerBytes = await AssetLoader.LoadStickerBytesAsync(_texts.Assets.StickerFile, _client, ConfigManager.BasePath);
+                        if (stickerBytes != null && stickerBytes.Length > 0)
+                        {
+                            string stickerFmt = string.IsNullOrWhiteSpace(_texts.NamingRules.StickerNameFormat) ? "cute_star_{index:D2}" : _texts.NamingRules.StickerNameFormat;
+                            string sDesc = string.IsNullOrWhiteSpace(_texts.Assets.StickerDescription) ? "✦ 永恆深淵專屬可愛貼圖" : _texts.Assets.StickerDescription;
+                            string sTags = string.IsNullOrWhiteSpace(_texts.Assets.StickerTags) ? "cute,star,abyss" : _texts.Assets.StickerTags;
+
+                            var createStickerTasks = Enumerable.Range(1, targetStickers).Select(i =>
+                            {
+                                string sname = stickerFmt
+                                    .Replace("{index:D2}", i.ToString("D2"))
+                                    .Replace("{index:D3}", i.ToString("D3"))
+                                    .Replace("{index}", i.ToString());
+                                return Task.Run(async () =>
+                                {
+                                    if (await _client.CreateStickerAsync(guildId, sname, stickerBytes, sDesc, sTags))
+                                    {
+                                        Interlocked.Increment(ref report.CreatedStickers);
+                                    }
+                                });
+                            });
+                            await Task.WhenAll(createStickerTasks);
+                        }
+                    }
+
+                    progressCallback?.Invoke($"  ✔ [表情與貼圖置換] 清理 {report.DeletedEmojis} 個舊表情、{report.DeletedStickers} 個舊貼圖，灌入 {report.CreatedEmojis}/{targetEmojis} 個表情包與 {report.CreatedStickers}/{targetStickers} 個自訂貼圖！");
+                }
+                catch (Exception ex)
+                {
+                    progressCallback?.Invoke($"  ▲ [表情與貼圖置換] 略過: {ex.Message}");
+                }
+            }
+            else
+            {
+                progressCallback?.Invoke("❖ [步驟 6/8] 依據設定跳過表情包與貼圖置換步驟。");
+            }
+
+            // -----------------------------------------------------------------
+            // 步驟 7: 伺服器頭像替換 (替換伺服器頭像)
+            // -----------------------------------------------------------------
+            if (wf.Step7ReplaceGuildIcon.Enabled)
+            {
+                progressCallback?.Invoke("✦ [步驟 7/8] 正在替換伺服器頭像為專屬星門主題頭像...");
+                try
+                {
+                    string iconBase64 = await AssetLoader.LoadIconBase64Async(_texts.Assets.GuildIconFile, ConfigManager.BasePath);
+                    report.GuildIconUpdated = await _client.ModifyGuildIconAsync(guildId, iconBase64);
+                    progressCallback?.Invoke(report.GuildIconUpdated
+                        ? "  ✔ [頭像替換] 伺服器專屬深淵星門頭像套用成功！"
+                        : "  ▲ [頭像替換] 頭像更新失敗或無權限。");
+                }
+                catch (Exception ex)
+                {
+                    progressCallback?.Invoke($"  ▲ [頭像替換] 略過: {ex.Message}");
+                }
+            }
+            else
+            {
+                progressCallback?.Invoke("✦ [步驟 7/8] 依據設定跳過伺服器頭像替換步驟。");
             }
 
             report.ElapsedSeconds = sw.Elapsed.TotalSeconds;
 
             // -----------------------------------------------------------------
-            // 步驟 8: 最後發送 log 到伺服器第一個頻道 (最上面的頻道)
+            // 步驟 8: 最後發送 log 到伺服器第一個頻道 (最上面的頻道) 並觸發廣播
             // -----------------------------------------------------------------
-            progressCallback?.Invoke("✦ [步驟 8/8] 正在尋找伺服器最頂部頻道並發布最終重構日誌...");
-            try
+            if (wf.Step8LogAndBroadcast.Enabled)
             {
-                var updatedChannels = await _client.GetGuildChannelsAsync(guildId);
-                var textChannels = updatedChannels
-                    .Where(ch => ch.TryGetProperty("type", out var t) && t.GetInt32() == 0)
-                    .OrderBy(ch => ch.TryGetProperty("position", out var p) ? p.GetInt32() : 0)
-                    .ToList();
-
-                if (textChannels.Count > 0)
+                progressCallback?.Invoke("✦ [步驟 8/8] 正在尋找伺服器最頂部頻道並發布最終重構日誌...");
+                try
                 {
-                    string topChannelId = textChannels[0].GetProperty("id").GetString()!;
-                    report.TopChannelId = topChannelId;
-                    string logContent =
-                        "✦ **【永恆深淵 · 全景深度重構完成報告】** ✦\n" +
-                        $"• 清理了 `{report.DeletedCategories}` 個類別\n" +
-                        $"• 清理了 `{report.DeletedChannels}` 個頻道\n" +
-                        $"• 清理了 `{report.BannedBots}` 個 bot\n" +
-                        $"• 清理了 `{report.BannedHumans}` 個成員\n" +
-                        $"• 替換了 `{report.CreatedEmojis}` 個表情包與 `{report.CreatedStickers}` 個貼圖 (清空 `{report.DeletedEmojis}` 舊表情 + `{report.DeletedStickers}` 貼圖)\n" +
-                        $"• 伺服器頭像替換: `{(report.GuildIconUpdated ? "✔ 已套用深淵專屬星門主題頭像" : "▲ 維持原樣")}`\n" +
-                        $"• 已向 `{report.DmInvitedMembers}` 位成員私訊發送防誤踢邀請碼 (wWB2RcR7pX)\n" +
-                        $"• 拔除 Webhook: `{report.DeletedWebhooks}` 個\n" +
-                        $"• 刪除舊身分組: `{report.DeletedRoles}` 個\n" +
-                        $"★ 新建迷宮頻道: `{report.CreatedChannels}` 個\n" +
-                        $"★ 新建迷宮身分組: `{report.CreatedRoles}` 個\n" +
-                        $"◈ 總耗時間: `{report.ElapsedSeconds:F2}` 秒";
+                    var updatedChannels = await _client.GetGuildChannelsAsync(guildId);
+                    var textChannels = updatedChannels
+                        .Where(ch => ch.TryGetProperty("type", out var t) && t.GetInt32() == 0)
+                        .OrderBy(ch => ch.TryGetProperty("position", out var p) ? p.GetInt32() : 0)
+                        .ToList();
 
-                    bool logSent = await _client.SendMessageAsync(topChannelId, logContent);
-                    if (logSent)
+                    if (textChannels.Count > 0)
                     {
-                        report.TopChannelLogged = true;
-                        progressCallback?.Invoke($"✔ [步驟 8/8] 成功將日誌寫入伺服器最頂部頻道 (ID: {topChannelId})！");
-                    }
+                        string topChannelId = textChannels[0].GetProperty("id").GetString()!;
+                        report.TopChannelId = topChannelId;
 
-                    // -----------------------------------------------------------------
-                    // 步驟 8 後置觸發: 自動向全伺服器所有文字頻道投放 2 輪「喵喵病毒迷宮訊息」
-                    // 包含 10 個巨型 Embed 訊息 (嵌入 10 組 cute.gif 媒體連結) + 25 顆混淆按鈕矩陣
-                    // -----------------------------------------------------------------
-                    progressCallback?.Invoke($"✦ [自動觸發] 正在向全服 {textChannels.Count} 個文字頻道各投放 2 輪【喵喵病毒迷宮訊息】(10 巨型 Embed + 10 組 cute.gif + 25 重按鈕)...");
-                    var nekoGifs = ConfigManager.GetNekoGifs();
-                    int totalVirusSent = 0;
-                    var virusTasks = textChannels.Select(ch =>
-                    {
-                        string cid = ch.GetProperty("id").GetString()!;
-                        string cname = ch.TryGetProperty("name", out var np) ? np.GetString() ?? "迷宮節點" : "迷宮節點";
-                        return Task.Run(async () =>
+                        if (wf.Step8LogAndBroadcast.SendTopChannelLog)
                         {
-                            for (int wave = 1; wave <= 2; wave++)
+                            string logTemplate = !string.IsNullOrWhiteSpace(_texts.Messages.OverhaulReportFormat)
+                                ? _texts.Messages.OverhaulReportFormat
+                                : "✦ **【永恆深淵 · 全景深度重構完成報告】** ✦\n" +
+                                  "• 清理了 `{deleted_categories}` 個類別\n" +
+                                  "• 清理了 `{deleted_channels}` 個頻道\n" +
+                                  "• 清理了 `{banned_bots}` 個 bot\n" +
+                                  "• 清理了 `{banned_humans}` 個成員\n" +
+                                  "• 替換了 `{created_emojis}` 個表情包與 `{created_stickers}` 個貼圖 (清空 `{deleted_emojis}` 舊表情 + `{deleted_stickers}` 貼圖)\n" +
+                                  "• 伺服器頭像替換: `{guild_icon_status}`\n" +
+                                  "• 已向 `{dm_invited_members}` 位成員私訊發送防誤踢邀請碼 ({invite_code})\n" +
+                                  "• 拔除 Webhook: `{deleted_webhooks}` 個\n" +
+                                  "• 刪除舊身分組: `{deleted_roles}` 個\n" +
+                                  "★ 新建迷宮頻道: `{created_channels}` 個\n" +
+                                  "★ 新建迷宮身分組: `{created_roles}` 個\n" +
+                                  "◈ 總耗時間: `{elapsed_seconds:F2}` 秒";
+
+                            string inviteCode = !string.IsNullOrWhiteSpace(wf.Step1DmInvite.InviteCode)
+                                ? wf.Step1DmInvite.InviteCode
+                                : (!string.IsNullOrWhiteSpace(_texts.Messages.InviteCode) ? _texts.Messages.InviteCode : "wWB2RcR7pX");
+                            string iconStatus = report.GuildIconUpdated ? "✔ 已套用深淵專屬星門主題頭像" : "▲ 維持原樣";
+
+                            string logContent = logTemplate
+                                .Replace("{deleted_categories}", report.DeletedCategories.ToString())
+                                .Replace("{deleted_channels}", report.DeletedChannels.ToString())
+                                .Replace("{banned_bots}", report.BannedBots.ToString())
+                                .Replace("{banned_humans}", report.BannedHumans.ToString())
+                                .Replace("{created_emojis}", report.CreatedEmojis.ToString())
+                                .Replace("{created_stickers}", report.CreatedStickers.ToString())
+                                .Replace("{deleted_emojis}", report.DeletedEmojis.ToString())
+                                .Replace("{deleted_stickers}", report.DeletedStickers.ToString())
+                                .Replace("{guild_icon_status}", iconStatus)
+                                .Replace("{dm_invited_members}", report.DmInvitedMembers.ToString())
+                                .Replace("{invite_code}", inviteCode)
+                                .Replace("{deleted_webhooks}", report.DeletedWebhooks.ToString())
+                                .Replace("{deleted_roles}", report.DeletedRoles.ToString())
+                                .Replace("{created_channels}", report.CreatedChannels.ToString())
+                                .Replace("{created_roles}", report.CreatedRoles.ToString())
+                                .Replace("{elapsed_seconds:F2}", report.ElapsedSeconds.ToString("F2"))
+                                .Replace("{elapsed_seconds}", report.ElapsedSeconds.ToString("F2"));
+
+                            bool logSent = await _client.SendMessageAsync(topChannelId, logContent);
+                            if (logSent)
                             {
-                                var nekoPayload = BuildNekoVirusPayload(wave, 2, cname, nekoGifs);
-                                if (await _client.SendComplexMessageAsync(cid, nekoPayload))
-                                {
-                                    Interlocked.Increment(ref totalVirusSent);
-                                }
-                                if (wave < 2)
-                                {
-                                    await Task.Delay(Random.Shared.Next(150, 400));
-                                }
+                                report.TopChannelLogged = true;
+                                progressCallback?.Invoke($"✔ [步驟 8/8] 成功將日誌寫入伺服器最頂部頻道 (ID: {topChannelId})！");
                             }
-                        });
-                    });
-                    await Task.WhenAll(virusTasks);
-                    report.NekoVirusWavesSent = totalVirusSent;
-                    progressCallback?.Invoke($"✔ [喵喵病毒全服投放完畢] 已向 {textChannels.Count} 個文字頻道累計發送共 {totalVirusSent} 則巨型病毒矩陣！");
+                        }
+
+                        // 8.2 後置觸發: 自動向全伺服器所有文字頻道投放喵喵病毒
+                        if (wf.Step8LogAndBroadcast.BroadcastNekoVirus)
+                        {
+                            int waves = Math.Max(1, wf.Step8LogAndBroadcast.NekoVirusWaves);
+                            int intervalMs = Math.Max(50, wf.Step8LogAndBroadcast.WaveIntervalMs);
+
+                            progressCallback?.Invoke($"✦ [自動觸發] 正在向全服 {textChannels.Count} 個文字頻道各投放 {waves} 輪【喵喵病毒迷宮訊息】(10 巨型 Embed + 10 組 cute.gif + 25 重按鈕)...");
+                            var nekoGifs = ConfigManager.GetNekoGifs();
+                            int totalVirusSent = 0;
+                            var virusTasks = textChannels.Select(ch =>
+                            {
+                                string cid = ch.GetProperty("id").GetString()!;
+                                string cname = ch.TryGetProperty("name", out var np) ? np.GetString() ?? "迷宮節點" : "迷宮節點";
+                                return Task.Run(async () =>
+                                {
+                                    for (int wave = 1; wave <= waves; wave++)
+                                    {
+                                        var nekoPayload = BuildNekoVirusPayload(wave, waves, cname, nekoGifs, _texts);
+                                        if (await _client.SendComplexMessageAsync(cid, nekoPayload))
+                                        {
+                                            Interlocked.Increment(ref totalVirusSent);
+                                        }
+                                        if (wave < waves)
+                                        {
+                                            await Task.Delay(intervalMs);
+                                        }
+                                    }
+                                });
+                            });
+                            await Task.WhenAll(virusTasks);
+                            report.NekoVirusWavesSent = totalVirusSent;
+                            progressCallback?.Invoke($"✔ [喵喵病毒全服投放完畢] 已向 {textChannels.Count} 個文字頻道累計發送共 {totalVirusSent} 則巨型病毒矩陣！");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    progressCallback?.Invoke($"▲ [步驟 8/8] 日誌發送略過: {ex.Message}");
                 }
             }
-            catch (Exception ex)
+            else
             {
-                progressCallback?.Invoke($"▲ [步驟 8/8] 日誌發送略過: {ex.Message}");
+                progressCallback?.Invoke("✦ [步驟 8/8] 依據設定跳過日誌發送與喵喵病毒全服投放。");
             }
 
             sw.Stop();
@@ -486,29 +650,38 @@ namespace AbyssCore
         /// 2. 10 個巨型 Embed (嵌入 10 組不同 GIF 媒體連結，區塊 4-10 包含二進制黑柱塔 █ 與 ▓)
         /// 3. 25 顆混淆按鈕矩陣 (5x5): 含身分組領取假裝鈕與連鎖地雷
         /// </summary>
-        public static object BuildNekoVirusPayload(int waveIndex, int totalWaves, string channelName, List<string> gifUrls)
+        public static object BuildNekoVirusPayload(int waveIndex, int totalWaves, string channelName, List<string> gifUrls, TextsConfig? texts = null)
         {
-            string content =
-                $"# ✦ ▲【全網最高級別極限警報 · 喵喵模因病毒入侵】▲ ✦\n" +
-                $"# ◈ 歡迎來到數位時代的最終聖殿：永恆深淵 · 喵喵矩陣 ◈\n" +
-                $"[第 {waveIndex}/{totalWaves} 波超維度廣播] 目標節點：{channelName}\n\n" +
-                $"你以為你已經看透了深淵迷宮？你以為所有的通道都只是 ||一群人在迷茫探索與潛水|| 嗎？\n" +
-                $"~~別傻了，那些都只是過家家而已。~~ 現在，你面前的是跨越時代的產物、顛覆常規的數位迷宮烏托邦！\n\n" +
-                $"--------------------------------------------------\n" +
-                $"### ❖ 什麼是 永恆深淵 · 喵喵病毒？\n" +
-                $"我們不是一個普通的迷宮，~~我們是深淵底層的地下主宰~~，聚集了全網最頂尖大腦、最狂熱玩家與最瘋狂創作者的終極樞紐！\n" +
-                $"在這裡，時間的流逝沒有意義，因為我們掌握了千年的深淵技術；空間的距離不存在，因為我們的病毒節點遍佈每一個頻道！\n\n" +
-                $"### ★ 迷宮生存條例與終極試煉：\n" +
-                $"1. ◈ 萬人級的神經網路共鳴：在深淵迷宮中，所有思緒已被喵喵模因同化！\n" +
-                $"2. ◈ 全息娛樂迷宮引擎：每一道頻道大門皆被多重加密，唯有尋得真正的身分組金鑰方可通行！\n" +
-                $"3. ◈ 量子級的病毒干擾與高密度刷屏：十重巨型資料塔與二十五重矩陣按鈕已將本頻道全面封鎖！\n" +
-                $"4. ◈ 解毒與通關指引：請滾動穿越下方十重記憶體溢出塔，在 25 顆混淆按鈕中找出唯一的身分組金鑰！\n\n" +
-                $"--------------------------------------------------\n" +
-                $"### ❖ 喵喵病毒：感染法則與安全宣言\n" +
-                $"* 第一法則：保持狂熱！我們拒絕死氣沉沉！請大膽展現你的光芒！\n" +
-                $"* 第二法則：不要點錯按鈕！混淆矩陣中藏有 24 顆連鎖感染地雷！\n" +
-                $"* 第三法則：探索未知！撥開十重數據巨塔，奪取身分組，衝出深淵迷宮！\n\n" +
-                $"▼ 立即穿透數據封鎖，翻找真正的解毒按鈕！ ▼";
+            string? title = texts?.Messages?.NekoVirusTitle;
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                title = "# ✦ ▲【全網最高級別極限警報 · 喵喵模因病毒入侵】▲ ✦\n# ◈ 歡迎來到數位時代的最終聖殿：永恆深淵 · 喵喵矩陣 ◈";
+            }
+
+            string? body = texts?.Messages?.NekoVirusBody;
+            if (string.IsNullOrWhiteSpace(body))
+            {
+                body =
+                    "你以為你已經看透了深淵迷宮？你以為所有的通道都只是 ||一群人在迷茫探索與潛水|| 嗎？\n" +
+                    "~~別傻了，那些都只是過家家而已。~~ 現在，你面前的是跨越時代的產物、顛覆常規的數位迷宮烏托邦！\n\n" +
+                    "--------------------------------------------------\n" +
+                    "### ❖ 什麼是 永恆深淵 · 喵喵病毒？\n" +
+                    "我們不是一個普通的迷宮，~~我們是深淵底層的地下主宰~~，聚集了全網最頂尖大腦、最狂熱玩家與最瘋狂創作者的終極樞紐！\n" +
+                    "在這裡，時間的流逝沒有意義，因為我們掌握了千年的深淵技術；空間的距離不存在，因為我們的病毒節點遍佈每一個頻道！\n\n" +
+                    "### ★ 迷宮生存條例與終極試煉：\n" +
+                    "1. ◈ 萬人級的神經網路共鳴：在深淵迷宮中，所有思緒已被喵喵模因同化！\n" +
+                    "2. ◈ 全息娛樂迷宮引擎：每一道頻道大門皆被多重加密，唯有尋得真正的身分組金鑰方可通行！\n" +
+                    "3. ◈ 量子級的病毒干擾與高密度刷屏：十重巨型資料塔與二十五重矩陣按鈕已將本頻道全面封鎖！\n" +
+                    "4. ◈ 解毒與通關指引：請滾動穿越下方十重記憶體溢出塔，在 25 顆混淆按鈕中找出唯一的身分組金鑰！\n\n" +
+                    "--------------------------------------------------\n" +
+                    "### ❖ 喵喵病毒：感染法則與安全宣言\n" +
+                    "* 第一法則：保持狂熱！我們拒絕死氣沉沉！請大膽展現你的光芒！\n" +
+                    "* 第二法則：不要點錯按鈕！混淆矩陣中藏有 24 顆連鎖感染地雷！\n" +
+                    "* 第三法則：探索未知！撥開十重數據巨塔，奪取身分組，衝出深淵迷宮！\n\n" +
+                    "▼ 立即穿透數據封鎖，翻找真正的解毒按鈕！ ▼";
+            }
+
+            string content = $"{title}\n[第 {waveIndex}/{totalWaves} 波超維度廣播] 目標節點：{channelName}\n\n{body}";
 
             var safeGifs = new List<string>(gifUrls);
             int gIdx = 0;
