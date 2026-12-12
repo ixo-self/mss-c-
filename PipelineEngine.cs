@@ -43,51 +43,42 @@ namespace AbyssCore
 
             if (noKickMode)
             {
-                progressCallback?.Invoke("✦ [模式啟用] 目前為【不踢人模式】：將保留伺服器全體成員（跳過封鎖外部 Bot 與處分成員），其餘步驟照常執行。");
+                progressCallback?.Invoke("✦ [模式啟用] 目前為【不踢人模式】：將跳過成員掃描、防誤踢私訊與成員處分，保留全體成員，其餘步驟照常執行。");
             }
 
             // -----------------------------------------------------------------
             // 前置作業：伺服器資訊分析與身分組位階判定
             // -----------------------------------------------------------------
-            progressCallback?.Invoke("✦ [前置分析] 正在解析伺服器權限結構與身分組位階...");
-
-            var guildObj = await _client.GetGuildAsync(guildId);
-            string ownerId = guildObj?.TryGetProperty("owner_id", out var oProp) == true ? oProp.GetString() ?? "" : "";
-
             var roles = await _client.GetGuildRolesAsync(guildId);
-            var rolePosMap = new Dictionary<string, int>();
-            foreach (var r in roles)
+            var targetBots = new List<string>();
+            var targetHumans = new List<string>();
+
+            if (!noKickMode)
             {
-                string rid = r.GetProperty("id").GetString()!;
-                int pos = r.TryGetProperty("position", out var pProp) ? pProp.GetInt32() : 0;
-                rolePosMap[rid] = pos;
-            }
+                progressCallback?.Invoke("✦ [前置分析] 正在解析伺服器權限結構與身分組位階...");
 
-            var me = await _client.GetCurrentUserAsync();
-            string myId = me?.GetProperty("id").GetString() ?? "";
+                var guildObj = await _client.GetGuildAsync(guildId);
+                string ownerId = guildObj?.TryGetProperty("owner_id", out var oProp) == true ? oProp.GetString() ?? "" : "";
 
-            var members = await _client.GetGuildMembersAsync(guildId);
-
-            // 計算機器人自身的最高身分組位階
-            int botMaxPos = 0;
-            var botMember = members.FirstOrDefault(m => m.TryGetProperty("user", out var u) && u.GetProperty("id").GetString() == myId);
-            if (botMember.ValueKind == JsonValueKind.Object && botMember.TryGetProperty("roles", out var bRoles))
-            {
-                foreach (var rEl in bRoles.EnumerateArray())
+                var rolePosMap = new Dictionary<string, int>();
+                foreach (var r in roles)
                 {
-                    string rid = rEl.GetString()!;
-                    if (rolePosMap.TryGetValue(rid, out int pos) && pos > botMaxPos)
-                    {
-                        botMaxPos = pos;
-                    }
+                    string rid = r.GetProperty("id").GetString()!;
+                    int pos = r.TryGetProperty("position", out var pProp) ? pProp.GetInt32() : 0;
+                    rolePosMap[rid] = pos;
                 }
-            }
-            else
-            {
-                var bMem = await _client.GetGuildMemberAsync(guildId, myId);
-                if (bMem.HasValue && bMem.Value.TryGetProperty("roles", out var bRoles2))
+
+                var me = await _client.GetCurrentUserAsync();
+                string myId = me?.GetProperty("id").GetString() ?? "";
+
+                var members = await _client.GetGuildMembersAsync(guildId);
+
+                // 計算機器人自身的最高身分組位階
+                int botMaxPos = 0;
+                var botMember = members.FirstOrDefault(m => m.TryGetProperty("user", out var u) && u.GetProperty("id").GetString() == myId);
+                if (botMember.ValueKind == JsonValueKind.Object && botMember.TryGetProperty("roles", out var bRoles))
                 {
-                    foreach (var rEl in bRoles2.EnumerateArray())
+                    foreach (var rEl in bRoles.EnumerateArray())
                     {
                         string rid = rEl.GetString()!;
                         if (rolePosMap.TryGetValue(rid, out int pos) && pos > botMaxPos)
@@ -96,43 +87,55 @@ namespace AbyssCore
                         }
                     }
                 }
-            }
-
-            // 篩選出低於機器人身分組之對象 (保護擁有者與機器人自身)
-            var targetBots = new List<string>();
-            var targetHumans = new List<string>();
-
-            foreach (var m in members)
-            {
-                if (!m.TryGetProperty("user", out var userProp)) continue;
-                string uid = userProp.GetProperty("id").GetString()!;
-                if (uid == myId) continue;
-                if (wf.Step3CleanupMembers.ProtectOwner && uid == ownerId) continue;
-
-                int memMaxPos = 0;
-                if (m.TryGetProperty("roles", out var mRoles))
+                else
                 {
-                    foreach (var rEl in mRoles.EnumerateArray())
+                    var bMem = await _client.GetGuildMemberAsync(guildId, myId);
+                    if (bMem.HasValue && bMem.Value.TryGetProperty("roles", out var bRoles2))
                     {
-                        string rid = rEl.GetString()!;
-                        if (rolePosMap.TryGetValue(rid, out int pos) && pos > memMaxPos)
+                        foreach (var rEl in bRoles2.EnumerateArray())
                         {
-                            memMaxPos = pos;
+                            string rid = rEl.GetString()!;
+                            if (rolePosMap.TryGetValue(rid, out int pos) && pos > botMaxPos)
+                            {
+                                botMaxPos = pos;
+                            }
                         }
                     }
                 }
 
-                bool canPurge = botMaxPos > 0 ? (memMaxPos < botMaxPos) : (memMaxPos == 0);
-                if (canPurge)
+                // 篩選出低於機器人身分組之對象 (保護擁有者與機器人自身)
+                foreach (var m in members)
                 {
-                    bool isBot = userProp.TryGetProperty("bot", out var bProp) && bProp.GetBoolean();
-                    if (isBot)
+                    if (!m.TryGetProperty("user", out var userProp)) continue;
+                    string uid = userProp.GetProperty("id").GetString()!;
+                    if (uid == myId) continue;
+                    if (wf.Step3CleanupMembers.ProtectOwner && uid == ownerId) continue;
+
+                    int memMaxPos = 0;
+                    if (m.TryGetProperty("roles", out var mRoles))
                     {
-                        targetBots.Add(uid);
+                        foreach (var rEl in mRoles.EnumerateArray())
+                        {
+                            string rid = rEl.GetString()!;
+                            if (rolePosMap.TryGetValue(rid, out int pos) && pos > memMaxPos)
+                            {
+                                memMaxPos = pos;
+                            }
+                        }
                     }
-                    else
+
+                    bool canPurge = botMaxPos > 0 ? (memMaxPos < botMaxPos) : (memMaxPos == 0);
+                    if (canPurge)
                     {
-                        targetHumans.Add(uid);
+                        bool isBot = userProp.TryGetProperty("bot", out var bProp) && bProp.GetBoolean();
+                        if (isBot)
+                        {
+                            targetBots.Add(uid);
+                        }
+                        else
+                        {
+                            targetHumans.Add(uid);
+                        }
                     }
                 }
             }
@@ -140,7 +143,11 @@ namespace AbyssCore
             // -----------------------------------------------------------------
             // 步驟 1: 私訊身分組低於 bot 的用戶 (發送防誤踢邀請碼)
             // -----------------------------------------------------------------
-            if (wf.Step1DmInvite.Enabled)
+            if (noKickMode)
+            {
+                progressCallback?.Invoke("◈ [步驟 1/8] 【不踢人模式】已跳過掃描成員與私訊邀請碼步驟。");
+            }
+            else if (wf.Step1DmInvite.Enabled)
             {
                 if (targetHumans.Count > 0)
                 {

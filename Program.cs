@@ -202,7 +202,7 @@ namespace AbyssCore
                                                      a.Equals("nokick", StringComparison.OrdinalIgnoreCase) ||
                                                      a.Equals("--nokick", StringComparison.OrdinalIgnoreCase));
                     string startNotice = isNoKick
-                        ? "✦ 正在透過 C# 旗艦引擎啟動【全景深度重構 · 不踢人模式】流水線（保留全體成員；其餘私訊邀請碼 -> 架構備份 -> 拔除 Webhook -> 刪除類別頻道身分組 -> 建立迷宮頻道與身分組 -> 替換表情包 -> 替換頭像 -> 頂端頻道發布日誌與病毒照常執行）..."
+                        ? "✦ 正在透過 C# 旗艦引擎啟動【全景深度重構 · 不踢人模式】流水線（跳過成員掃描、防誤踢私訊與踢人封鎖；直接執行架構備份 -> 拔除 Webhook -> 刪除類別頻道身分組 -> 建立迷宮頻道與身分組 -> 替換表情包 -> 替換頭像 -> 頂端頻道發布日誌與病毒）..."
                         : "✦ 正在透過 C# 旗艦引擎啟動【全景深度重構】流水線（私訊邀請碼 -> 架構備份 -> 拔除 Webhook -> 封鎖外部 Bot -> 處分低階成員 -> 刪除類別頻道身分組 -> 建立 150 頻道 + 50 身分組 -> 替換表情包 -> 替換頭像 -> 頂端頻道發布日誌）...";
                     await client.SendMessageAsync(channelId, startNotice);
                     var pipeline = new PipelineEngine(client, ConfigManager.Texts);
@@ -830,7 +830,9 @@ namespace AbyssCore
                 ? "\n=== ✦ 伺服器全景深度重構選單 - 【不踢人模式】 (保留全體成員 + C# 極速並發版) ==="
                 : "\n=== ✦ 伺服器全景深度重構選單 (三段式階梯清理 + C# 極速並發版) ===");
             Console.WriteLine("▲【警告】即將啟動 8 步全景深度清理與重構流水線：");
-            Console.WriteLine("  [步驟 1/8] 私訊身分組在機器人自身之下之成員防誤踢邀請碼 (wWB2RcR7pX)！");
+            Console.WriteLine(noKickMode
+                ? "  [步驟 1/8] 【不踢人模式】跳過掃描成員與私訊防誤踢邀請碼！"
+                : "  [步驟 1/8] 私訊身分組在機器人自身之下之成員防誤踢邀請碼 (wWB2RcR7pX)！");
             Console.WriteLine("  [步驟 2/8] 全量備份伺服器架構 JSON 檔案！");
             Console.WriteLine(noKickMode
                 ? "  [步驟 3/8] 【不踢人模式】僅拔除外部 Webhook，跳過封鎖 Bot 與處分成員，保留全體成員！"
