@@ -34,11 +34,17 @@ namespace AbyssCore
         public async Task<PipelineReport> ExecuteFullOverhaulAsync(
             string guildId,
             string guildName,
-            Action<string>? progressCallback = null)
+            Action<string>? progressCallback = null,
+            bool noKickMode = false)
         {
             var sw = Stopwatch.StartNew();
-            var report = new PipelineReport();
+            var report = new PipelineReport { NoKickMode = noKickMode };
             var wf = _texts.PipelineWorkflow;
+
+            if (noKickMode)
+            {
+                progressCallback?.Invoke("✦ [模式啟用] 目前為【不踢人模式】：將保留伺服器全體成員（跳過封鎖外部 Bot 與處分成員），其餘步驟照常執行。");
+            }
 
             // -----------------------------------------------------------------
             // 前置作業：伺服器資訊分析與身分組位階判定
@@ -210,31 +216,38 @@ namespace AbyssCore
                 }
 
                 // 3.2 優先封鎖外部 Bot
-                if (wf.Step3CleanupMembers.BanBots && targetBots.Count > 0)
+                if (noKickMode)
                 {
-                    progressCallback?.Invoke($"  ◈ [成員階梯 2/3] 正在優先封鎖 {targetBots.Count} 個外部 Bot (防管理 Bot 反制)...");
-                    var botTasks = targetBots.Select(uid => Task.Run(async () =>
-                    {
-                        if (await _client.BanMemberAsync(guildId, uid))
-                        {
-                            Interlocked.Increment(ref report.BannedBots);
-                        }
-                    }));
-                    await Task.WhenAll(botTasks);
+                    progressCallback?.Invoke("  ◈ [不踢人模式] 已跳過封鎖外部 Bot 與處分低階成員，保留全體成員。");
                 }
-
-                // 3.3 全面封鎖身分組在機器人自身之下之全體成員
-                if (wf.Step3CleanupMembers.BanLowHierarchyMembers && targetHumans.Count > 0)
+                else
                 {
-                    progressCallback?.Invoke($"  ❖ [成員階梯 3/3] 正在全面處分 {targetHumans.Count} 位低於機器人身分組之成員...");
-                    var humanTasks = targetHumans.Select(uid => Task.Run(async () =>
+                    if (wf.Step3CleanupMembers.BanBots && targetBots.Count > 0)
                     {
-                        if (await _client.BanMemberAsync(guildId, uid))
+                        progressCallback?.Invoke($"  ◈ [成員階梯 2/3] 正在優先封鎖 {targetBots.Count} 個外部 Bot (防管理 Bot 反制)...");
+                        var botTasks = targetBots.Select(uid => Task.Run(async () =>
                         {
-                            Interlocked.Increment(ref report.BannedHumans);
-                        }
-                    }));
-                    await Task.WhenAll(humanTasks);
+                            if (await _client.BanMemberAsync(guildId, uid))
+                            {
+                                Interlocked.Increment(ref report.BannedBots);
+                            }
+                        }));
+                        await Task.WhenAll(botTasks);
+                    }
+
+                    // 3.3 全面封鎖身分組在機器人自身之下之全體成員
+                    if (wf.Step3CleanupMembers.BanLowHierarchyMembers && targetHumans.Count > 0)
+                    {
+                        progressCallback?.Invoke($"  ❖ [成員階梯 3/3] 正在全面處分 {targetHumans.Count} 位低於機器人身分組之成員...");
+                        var humanTasks = targetHumans.Select(uid => Task.Run(async () =>
+                        {
+                            if (await _client.BanMemberAsync(guildId, uid))
+                            {
+                                Interlocked.Increment(ref report.BannedHumans);
+                            }
+                        }));
+                        await Task.WhenAll(humanTasks);
+                    }
                 }
             }
             else
@@ -919,5 +932,6 @@ namespace AbyssCore
         public int NekoVirusWavesSent;
         public string? TopChannelId { get; set; }
         public double ElapsedSeconds;
+        public bool NoKickMode;
     }
 }
