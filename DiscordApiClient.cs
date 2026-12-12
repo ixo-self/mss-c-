@@ -448,10 +448,15 @@ namespace AbyssCore
             return list;
         }
 
-        public async Task<bool> DeleteChannelAsync(string channelId)
+        public async Task<bool> DeleteChannelAsync(string channelId, Action<string>? onError = null)
         {
             using var resp = await SafeRequestAsync(HttpMethod.Delete, $"/channels/{channelId}");
-            return resp != null && resp.IsSuccessStatusCode;
+            if (resp != null && resp.IsSuccessStatusCode) return true;
+            if (onError != null)
+            {
+                onError(await ExtractErrorSummaryAsync(resp));
+            }
+            return false;
         }
 
         public async Task<string?> CreateChannelAsync(
@@ -588,10 +593,45 @@ namespace AbyssCore
             return list;
         }
 
-        public async Task<bool> DeleteRoleAsync(string guildId, string roleId)
+        public async Task<bool> DeleteRoleAsync(string guildId, string roleId, Action<string>? onError = null)
         {
             using var resp = await SafeRequestAsync(HttpMethod.Delete, $"/guilds/{guildId}/roles/{roleId}");
-            return resp != null && resp.IsSuccessStatusCode;
+            if (resp != null && resp.IsSuccessStatusCode) return true;
+            if (onError != null)
+            {
+                onError(await ExtractErrorSummaryAsync(resp));
+            }
+            return false;
+        }
+
+        private static async Task<string> ExtractErrorSummaryAsync(HttpResponseMessage? resp)
+        {
+            if (resp == null)
+            {
+                return "無回應 (請求逾時或 429 重試耗盡)";
+            }
+
+            int status = (int)resp.StatusCode;
+            try
+            {
+                string body = await resp.Content.ReadAsStringAsync();
+                if (!string.IsNullOrWhiteSpace(body))
+                {
+                    using var doc = JsonDocument.Parse(body);
+                    string code = doc.RootElement.TryGetProperty("code", out var cProp) ? cProp.ToString() : "";
+                    string msg = doc.RootElement.TryGetProperty("message", out var mProp) ? mProp.GetString() ?? "" : "";
+                    if (!string.IsNullOrEmpty(code) || !string.IsNullOrEmpty(msg))
+                    {
+                        return $"HTTP {status} (code={code}: {msg})";
+                    }
+                }
+            }
+            catch
+            {
+                // 忽略 JSON 解析失敗
+            }
+
+            return $"HTTP {status} ({resp.ReasonPhrase})";
         }
 
         public async Task<string?> CreateRoleAsync(

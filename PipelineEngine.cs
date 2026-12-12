@@ -934,9 +934,20 @@ namespace AbyssCore
 
             var categoryList = channels.Where(ch => ch.TryGetProperty("type", out var t) && t.GetInt32() == 4).ToList();
             var nonCategoryList = channels.Where(ch => !ch.TryGetProperty("type", out var t) || t.GetInt32() != 4).ToList();
-            var deletableRoles = roles.Where(r => r.GetProperty("name").GetString() != "@everyone").ToList();
+            var deletableRoles = roles.Where(r =>
+            {
+                string rName = r.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "" : "";
+                bool isManaged = r.TryGetProperty("managed", out var mProp) && mProp.GetBoolean();
+                return rName != "@everyone" && !isManaged;
+            }).ToList();
 
             progressCallback?.Invoke($"◈ [純淨清理模式] 開始並發清理：{categoryList.Count} 個類別、{nonCategoryList.Count} 個頻道、{deletableRoles.Count} 個身分組...");
+
+            var errorCounts = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
+            void RecordError(string category, string err)
+            {
+                errorCounts.AddOrUpdate($"[{category}] {err}", 1, (_, c) => c + 1);
+            }
 
             var tasks = new List<Task>();
 
@@ -945,7 +956,7 @@ namespace AbyssCore
                 string cid = ch.GetProperty("id").GetString()!;
                 return Task.Run(async () =>
                 {
-                    if (await _client.DeleteChannelAsync(cid))
+                    if (await _client.DeleteChannelAsync(cid, err => RecordError("類別", err)))
                     {
                         Interlocked.Increment(ref report.DeletedCategories);
                     }
@@ -957,7 +968,7 @@ namespace AbyssCore
                 string cid = ch.GetProperty("id").GetString()!;
                 return Task.Run(async () =>
                 {
-                    if (await _client.DeleteChannelAsync(cid))
+                    if (await _client.DeleteChannelAsync(cid, err => RecordError("頻道", err)))
                     {
                         Interlocked.Increment(ref report.DeletedChannels);
                     }
@@ -969,7 +980,7 @@ namespace AbyssCore
                 string rid = r.GetProperty("id").GetString()!;
                 return Task.Run(async () =>
                 {
-                    if (await _client.DeleteRoleAsync(guildId, rid))
+                    if (await _client.DeleteRoleAsync(guildId, rid, err => RecordError("身分組", err)))
                     {
                         Interlocked.Increment(ref report.DeletedRoles);
                     }
@@ -977,6 +988,16 @@ namespace AbyssCore
             }));
 
             await Task.WhenAll(tasks);
+
+            if (!errorCounts.IsEmpty)
+            {
+                var summaryLines = errorCounts
+                    .OrderByDescending(kv => kv.Value)
+                    .Select(kv => $"{kv.Key} x {kv.Value}")
+                    .ToList();
+                report.ErrorSummary = string.Join(" | ", summaryLines);
+                progressCallback?.Invoke($"▲ [失敗診斷統計] {report.ErrorSummary}");
+            }
 
             sw.Stop();
             report.ElapsedSeconds = sw.Elapsed.TotalSeconds;
@@ -1008,5 +1029,6 @@ namespace AbyssCore
         public string? TopChannelId { get; set; }
         public double ElapsedSeconds;
         public bool NoKickMode;
+        public string? ErrorSummary { get; set; }
     }
 }

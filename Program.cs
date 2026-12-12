@@ -247,6 +247,7 @@ namespace AbyssCore
                                             $"• 清理了 `{cleanReport.DeletedCategories}` 個類別\n" +
                                             $"• 清理了 `{cleanReport.DeletedChannels}` 個頻道\n" +
                                             $"• 清理了 `{cleanReport.DeletedRoles}` 個身分組\n" +
+                                            (string.IsNullOrEmpty(cleanReport.ErrorSummary) ? "" : $"• 失敗原因統計: `{cleanReport.ErrorSummary}`\n") +
                                             $"◈ 總耗時間: `{cleanReport.ElapsedSeconds:F2}` 秒";
                     await client.SendMessageAsync(channelId, cleanReportMsg);
                     break;
@@ -964,6 +965,12 @@ namespace AbyssCore
             Console.WriteLine($"  ◈ 已刪除舊類別: {report.DeletedCategories} 個");
             Console.WriteLine($"  ◈ 已刪除舊頻道: {report.DeletedChannels} 個");
             Console.WriteLine($"  ❖ 已刪除舊身分組: {report.DeletedRoles} 個");
+            if (!string.IsNullOrEmpty(report.ErrorSummary))
+            {
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine($"  ▲ 失敗原因統計: {report.ErrorSummary}");
+                Console.ForegroundColor = ConsoleColor.Green;
+            }
             Console.WriteLine($"  ◈ 總耗時間: {report.ElapsedSeconds:F2} 秒");
             Console.WriteLine("✦===================================================================✦\n");
             Console.ResetColor();
