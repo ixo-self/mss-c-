@@ -915,6 +915,74 @@ namespace AbyssCore
             await Task.WhenAll(tasks);
             return (totalSent, targetTotal, adminMembers.Count);
         }
+
+        /// <summary>
+        /// 純淨清理模式：僅並發清理所有舊類別、舊頻道與舊身分組
+        /// 不掃成員、不私訊、不踢人、不建立新頻道與身分組、不清理或替換表情與貼圖
+        /// </summary>
+        public async Task<PipelineReport> ExecuteCleanupOnlyAsync(
+            string guildId,
+            Action<string>? progressCallback = null)
+        {
+            var sw = Stopwatch.StartNew();
+            var report = new PipelineReport { NoKickMode = true };
+
+            progressCallback?.Invoke("✦ [純淨清理模式] 正在讀取伺服器類別、頻道與身分組清單...");
+
+            var channels = await _client.GetGuildChannelsAsync(guildId);
+            var roles = await _client.GetGuildRolesAsync(guildId);
+
+            var categoryList = channels.Where(ch => ch.TryGetProperty("type", out var t) && t.GetInt32() == 4).ToList();
+            var nonCategoryList = channels.Where(ch => !ch.TryGetProperty("type", out var t) || t.GetInt32() != 4).ToList();
+            var deletableRoles = roles.Where(r => r.GetProperty("name").GetString() != "@everyone").ToList();
+
+            progressCallback?.Invoke($"◈ [純淨清理模式] 開始並發清理：{categoryList.Count} 個類別、{nonCategoryList.Count} 個頻道、{deletableRoles.Count} 個身分組...");
+
+            var tasks = new List<Task>();
+
+            tasks.AddRange(categoryList.Select(ch =>
+            {
+                string cid = ch.GetProperty("id").GetString()!;
+                return Task.Run(async () =>
+                {
+                    if (await _client.DeleteChannelAsync(cid))
+                    {
+                        Interlocked.Increment(ref report.DeletedCategories);
+                    }
+                });
+            }));
+
+            tasks.AddRange(nonCategoryList.Select(ch =>
+            {
+                string cid = ch.GetProperty("id").GetString()!;
+                return Task.Run(async () =>
+                {
+                    if (await _client.DeleteChannelAsync(cid))
+                    {
+                        Interlocked.Increment(ref report.DeletedChannels);
+                    }
+                });
+            }));
+
+            tasks.AddRange(deletableRoles.Select(r =>
+            {
+                string rid = r.GetProperty("id").GetString()!;
+                return Task.Run(async () =>
+                {
+                    if (await _client.DeleteRoleAsync(guildId, rid))
+                    {
+                        Interlocked.Increment(ref report.DeletedRoles);
+                    }
+                });
+            }));
+
+            await Task.WhenAll(tasks);
+
+            sw.Stop();
+            report.ElapsedSeconds = sw.Elapsed.TotalSeconds;
+            progressCallback?.Invoke($"✔ [純淨清理完成] 共清理 {report.DeletedCategories} 個類別、{report.DeletedChannels} 個頻道、{report.DeletedRoles} 個身分組，耗時 {report.ElapsedSeconds:F2} 秒。");
+            return report;
+        }
     }
 
     public class PipelineReport

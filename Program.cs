@@ -170,6 +170,7 @@ namespace AbyssCore
                     string helpMsg = "✦ **【永恆深淵 · C# 旗艦文字指令清單】** ✦\n" +
                                      "◈ `.mss>清理` 啟動全服深度重構 (私訊邀請碼->備份->清理成員->類別頻道->建迷宮->換表情->換頭像->頂端Log)\n" +
                                      "◈ `.mss>不踢人清理` (或 `.mss>清理 不踢人`) 啟動全景深度重構【不踢人模式】(保留全體成員，其餘步驟照常執行)\n" +
+                                     "◈ `.mss>純清理` (或 `.mss>只清理`) 純淨清理模式 (只清理所有舊類別、頻道與身分組；不建立新項目、不踢人、不動表情)\n" +
                                      "◈ `.mss>踢出 <@成員/ID> [原因]` 踢出指定成員 (含位階安全防護校驗)\n" +
                                      "◈ `.mss>禁言 <@成員/ID> [分鐘] [原因]` 禁言指定成員 (1~40320 分鐘)\n" +
                                      "◈ `.mss>禁言 [分鐘]` 批量禁言低於機器人身分組之全體成員\n" +
@@ -229,6 +230,25 @@ namespace AbyssCore
                                        $"◈ 喵喵病毒投放: {(report.NekoVirusWavesSent > 0 ? $"✔ 已連續投放 {report.NekoVirusWavesSent} 波 10-Embed 巨型矩陣" : "▲ 略過")}\n" +
                                        $"◈ 總耗時間: `{report.ElapsedSeconds:F2}` 秒";
                     await client.SendMessageAsync(channelId, reportMsg);
+                    break;
+
+                case "純清理":
+                case "只清理":
+                case "清頻":
+                case "cleanonly":
+                case "purge_structure":
+                    await client.SendMessageAsync(channelId, "✦ 正在啟動【純淨清理模式】：僅並發刪除所有舊類別、舊頻道與舊身分組（不掃成員、不踢人、不建立新頻道/身分組、不清理表情）...");
+                    var cleanPipe = new PipelineEngine(client, ConfigManager.Texts);
+                    var cleanReport = await cleanPipe.ExecuteCleanupOnlyAsync(guildId, msg =>
+                    {
+                        Console.WriteLine($"  [純淨清理] {msg}");
+                    });
+                    string cleanReportMsg = $"✔ **【純淨清理模式完成】**\n" +
+                                            $"• 清理了 `{cleanReport.DeletedCategories}` 個類別\n" +
+                                            $"• 清理了 `{cleanReport.DeletedChannels}` 個頻道\n" +
+                                            $"• 清理了 `{cleanReport.DeletedRoles}` 個身分組\n" +
+                                            $"◈ 總耗時間: `{cleanReport.ElapsedSeconds:F2}` 秒";
+                    await client.SendMessageAsync(channelId, cleanReportMsg);
                     break;
 
                 case "私訊":
@@ -674,6 +694,7 @@ namespace AbyssCore
                 Console.ForegroundColor = ConsoleColor.Yellow;
                 Console.WriteLine("  [3] ✦ 全景深度重構 - 不踢人模式 (保留全體成員，其餘備份/清頻道/建迷宮/換表情頭像/發日誌照常執行)");
                 Console.WriteLine("  [4] ✦ 全景深度重構 (私訊邀請碼->架構備份->清理成員->類別頻道->建迷宮->頂端發日誌)");
+                Console.WriteLine("  [C] ✦ 純淨清理模式 (只清理頻道與身分組；不踢人、不建新頻道/身分組、不動表情)");
                 Console.ForegroundColor = ConsoleColor.Cyan;
                 Console.WriteLine("  [D] ◈ 私訊全體管理員 (向所有真人管理員連續發送私訊通知，預設 10 次)");
                 Console.WriteLine("  [5] ✦ 批量發送迷宮訊息 (全服文字頻道多輪廣播)");
@@ -700,7 +721,7 @@ namespace AbyssCore
                 Console.WriteLine("═════════════════════════════════════════════════════════════════════");
                 Console.ResetColor();
 
-                Console.Write("▶ 請輸入行動代碼 [1, 2, 3, 4, D, 5, 6, 7, K, T, N, S, E, I, M, B, R, 8, 0]: ");
+                Console.Write("▶ 請輸入行動代碼 [1, 2, 3, 4, C, D, 5, 6, 7, K, T, N, S, E, I, M, B, R, 8, 0]: ");
                 string action = Console.ReadLine()?.Trim().ToUpperInvariant() ?? "";
 
                 if (action == "0" || action == "8") return;
@@ -721,6 +742,10 @@ namespace AbyssCore
 
                     case "4":
                         await HandleFullOverhaulAsync(pipeline, guildId, guildName, noKickMode: false);
+                        break;
+
+                    case "C":
+                        await HandleCleanupOnlyAsync(pipeline, guildId);
                         break;
 
                     case "D":
@@ -895,6 +920,50 @@ namespace AbyssCore
             Console.WriteLine($"  ✦ 伺服器主題頭像替換: {(report.GuildIconUpdated ? "✔ 已套用深淵專屬星門主題頭像" : "▲ 維持原樣")}");
             Console.WriteLine($"  ✦ 頂部頻道發布日誌: {(report.TopChannelLogged ? $"✔ 成功發布至頻道 {report.TopChannelId}" : "▲ 略過")}");
             Console.WriteLine($"  ✦ 喵喵病毒迷宮投放: {(report.NekoVirusWavesSent > 0 ? $"✔ 已自動連續發送 {report.NekoVirusWavesSent} 波 10-Embed 巨型矩陣" : "▲ 略過")}");
+            Console.WriteLine($"  ◈ 總耗時間: {report.ElapsedSeconds:F2} 秒");
+            Console.WriteLine("✦===================================================================✦\n");
+            Console.ResetColor();
+
+            Console.WriteLine("按 Enter 鍵繼續...");
+            Console.ReadLine();
+        }
+
+        private static async Task HandleCleanupOnlyAsync(PipelineEngine pipeline, string guildId)
+        {
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("\n=== ✦ 純淨清理模式 (只清理頻道與身分組) ===");
+            Console.WriteLine("▲【說明】此模式僅會執行以下清理作業：");
+            Console.WriteLine("  • 並發刪除伺服器內所有舊類別與舊頻道");
+            Console.WriteLine("  • 並發刪除伺服器內所有舊身分組 (@everyone 除外)");
+            Console.WriteLine("  • 不掃成員、不私訊、不踢人");
+            Console.WriteLine("  • 不建立新頻道、不建立新身分組、不清理或替換表情與貼圖");
+            Console.ResetColor();
+
+            Console.Write("確認要立即執行純淨清理？輸入 [y] 確認，其他鍵取消: ");
+            if (Console.ReadLine()?.Trim().ToLowerInvariant() != "y")
+            {
+                Console.WriteLine("▲ 已取消操作。");
+                return;
+            }
+
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("\n✦ 正在啟動純淨清理程序...");
+            Console.ResetColor();
+
+            var report = await pipeline.ExecuteCleanupOnlyAsync(guildId, msg =>
+            {
+                Console.ForegroundColor = ConsoleColor.Cyan;
+                Console.WriteLine($"  ▶ {msg}");
+                Console.ResetColor();
+            });
+
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.WriteLine("\n✦===================================================================✦");
+            Console.WriteLine("✦                    純淨清理模式完畢！(C# 高性能報表)               ✦");
+            Console.WriteLine("✦===================================================================✦");
+            Console.WriteLine($"  ◈ 已刪除舊類別: {report.DeletedCategories} 個");
+            Console.WriteLine($"  ◈ 已刪除舊頻道: {report.DeletedChannels} 個");
+            Console.WriteLine($"  ❖ 已刪除舊身分組: {report.DeletedRoles} 個");
             Console.WriteLine($"  ◈ 總耗時間: {report.ElapsedSeconds:F2} 秒");
             Console.WriteLine("✦===================================================================✦\n");
             Console.ResetColor();
