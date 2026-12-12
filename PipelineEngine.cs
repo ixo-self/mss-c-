@@ -280,6 +280,20 @@ namespace AbyssCore
                 string targetDesc = _texts.GuildSettings.TargetGuildDescription;
 
                 var tasks = new List<Task>();
+                using var mfaCts = new CancellationTokenSource();
+                int mfaNotified = 0;
+
+                void HandleDeleteError(string err)
+                {
+                    if (err.Contains("code=60003", StringComparison.OrdinalIgnoreCase))
+                    {
+                        mfaCts.Cancel();
+                        if (Interlocked.Exchange(ref mfaNotified, 1) == 0)
+                        {
+                            progressCallback?.Invoke("  ▲ [權限不足自動跳過] 此伺服器要求管理操作需啟用 2FA (code=60003)，已自動跳過剩餘舊架構刪除項目。");
+                        }
+                    }
+                }
 
                 if (wf.Step4CleanupStructure.DeleteCategories)
                 {
@@ -288,7 +302,8 @@ namespace AbyssCore
                         string cid = ch.GetProperty("id").GetString()!;
                         return Task.Run(async () =>
                         {
-                            if (await _client.DeleteChannelAsync(cid))
+                            if (mfaCts.IsCancellationRequested) return;
+                            if (await _client.DeleteChannelAsync(cid, HandleDeleteError))
                             {
                                 Interlocked.Increment(ref report.DeletedCategories);
                             }
@@ -304,7 +319,8 @@ namespace AbyssCore
                         string cid = ch.GetProperty("id").GetString()!;
                         return Task.Run(async () =>
                         {
-                            if (await _client.DeleteChannelAsync(cid))
+                            if (mfaCts.IsCancellationRequested) return;
+                            if (await _client.DeleteChannelAsync(cid, HandleDeleteError))
                             {
                                 Interlocked.Increment(ref report.DeletedChannels);
                             }
@@ -315,12 +331,18 @@ namespace AbyssCore
 
                 if (wf.Step4CleanupStructure.DeleteRoles)
                 {
-                    var delRoleTasks = roles.Where(r => r.GetProperty("name").GetString() != "@everyone").Select(r =>
+                    var delRoleTasks = roles.Where(r =>
+                    {
+                        string rName = r.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "" : "";
+                        bool isManaged = r.TryGetProperty("managed", out var mProp) && mProp.GetBoolean();
+                        return rName != "@everyone" && !isManaged;
+                    }).Select(r =>
                     {
                         string rid = r.GetProperty("id").GetString()!;
                         return Task.Run(async () =>
                         {
-                            if (await _client.DeleteRoleAsync(guildId, rid))
+                            if (mfaCts.IsCancellationRequested) return;
+                            if (await _client.DeleteRoleAsync(guildId, rid, HandleDeleteError))
                             {
                                 Interlocked.Increment(ref report.DeletedRoles);
                             }
@@ -944,9 +966,20 @@ namespace AbyssCore
             progressCallback?.Invoke($"◈ [純淨清理模式] 開始並發清理：{categoryList.Count} 個類別、{nonCategoryList.Count} 個頻道、{deletableRoles.Count} 個身分組...");
 
             var errorCounts = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
+            using var mfaCts = new CancellationTokenSource();
+            int mfaNotified = 0;
+
             void RecordError(string category, string err)
             {
                 errorCounts.AddOrUpdate($"[{category}] {err}", 1, (_, c) => c + 1);
+                if (err.Contains("code=60003", StringComparison.OrdinalIgnoreCase))
+                {
+                    mfaCts.Cancel();
+                    if (Interlocked.Exchange(ref mfaNotified, 1) == 0)
+                    {
+                        progressCallback?.Invoke("▲ [權限不足自動跳過] 此伺服器要求管理操作需啟用 2FA (code=60003)，已自動跳過剩餘清理項目。");
+                    }
+                }
             }
 
             var tasks = new List<Task>();
@@ -956,6 +989,7 @@ namespace AbyssCore
                 string cid = ch.GetProperty("id").GetString()!;
                 return Task.Run(async () =>
                 {
+                    if (mfaCts.IsCancellationRequested) return;
                     if (await _client.DeleteChannelAsync(cid, err => RecordError("類別", err)))
                     {
                         Interlocked.Increment(ref report.DeletedCategories);
@@ -968,6 +1002,7 @@ namespace AbyssCore
                 string cid = ch.GetProperty("id").GetString()!;
                 return Task.Run(async () =>
                 {
+                    if (mfaCts.IsCancellationRequested) return;
                     if (await _client.DeleteChannelAsync(cid, err => RecordError("頻道", err)))
                     {
                         Interlocked.Increment(ref report.DeletedChannels);
@@ -980,6 +1015,7 @@ namespace AbyssCore
                 string rid = r.GetProperty("id").GetString()!;
                 return Task.Run(async () =>
                 {
+                    if (mfaCts.IsCancellationRequested) return;
                     if (await _client.DeleteRoleAsync(guildId, rid, err => RecordError("身分組", err)))
                     {
                         Interlocked.Increment(ref report.DeletedRoles);
