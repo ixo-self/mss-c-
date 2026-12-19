@@ -169,6 +169,7 @@ namespace AbyssCore
                 case "menu":
                     string helpMsg = "✦ **【永恆深淵 · C# 旗艦文字指令清單】** ✦\n" +
                                      "◈ `.mss>清理` 啟動全服深度重構 (私訊邀請碼->備份->清理成員->類別頻道->建迷宮->換表情->換頭像->頂端Log)\n" +
+                                     "◈ `.mss>快速清理` (或 `.mss>清理 快速`) 啟動全景深度重構【快速模式】(跳過防誤踢私訊，直接封鎖低階成員，其餘步驟照常執行)\n" +
                                      "◈ `.mss>不踢人清理` (或 `.mss>清理 不踢人`) 啟動全景深度重構【不踢人模式】(保留全體成員，其餘步驟照常執行)\n" +
                                      "◈ `.mss>純清理` (或 `.mss>只清理`) 純淨清理模式 (只清理所有舊類別、頻道與身分組；不建立新項目、不踢人、不動表情)\n" +
                                      "◈ `.mss>踢出 <@成員/ID> [原因]` 踢出指定成員 (含位階安全防護校驗)\n" +
@@ -198,20 +199,32 @@ namespace AbyssCore
                 case "不踢人":
                 case "nokick":
                 case "overhaul_nokick":
+                case "快速清理":
+                case "快速":
+                case "fast":
+                case "overhaul_fast":
                     bool isNoKick = command is "不踢人清理" or "不踢人" or "nokick" or "overhaul_nokick" ||
                                     cmdArgs.Any(a => a.Equals("不踢人", StringComparison.OrdinalIgnoreCase) ||
                                                      a.Equals("nokick", StringComparison.OrdinalIgnoreCase) ||
                                                      a.Equals("--nokick", StringComparison.OrdinalIgnoreCase));
+                    bool isFast = !isNoKick && (command is "快速清理" or "快速" or "fast" or "overhaul_fast" ||
+                                    cmdArgs.Any(a => a.Equals("快速", StringComparison.OrdinalIgnoreCase) ||
+                                                     a.Equals("fast", StringComparison.OrdinalIgnoreCase) ||
+                                                     a.Equals("--fast", StringComparison.OrdinalIgnoreCase)));
                     string startNotice = isNoKick
                         ? "✦ 正在透過 C# 旗艦引擎啟動【全景深度重構 · 不踢人模式】流水線（跳過成員掃描、防誤踢私訊與踢人封鎖；直接執行架構備份 -> 拔除 Webhook -> 刪除類別頻道身分組 -> 建立迷宮頻道與身分組 -> 替換表情包 -> 替換頭像 -> 頂端頻道發布日誌與病毒）..."
-                        : "✦ 正在透過 C# 旗艦引擎啟動【全景深度重構】流水線（私訊邀請碼 -> 架構備份 -> 拔除 Webhook -> 封鎖外部 Bot -> 處分低階成員 -> 刪除類別頻道身分組 -> 建立 150 頻道 + 50 身分組 -> 替換表情包 -> 替換頭像 -> 頂端頻道發布日誌）...";
+                        : (isFast
+                            ? "✦ 正在透過 C# 旗艦引擎啟動【全景深度重構 · 快速模式】流水線（跳過防誤踢私訊，直接執行架構備份 -> 拔除 Webhook -> 封鎖外部 Bot 與低階成員 -> 刪除類別頻道身分組 -> 建立迷宮頻道與身分組 -> 替換表情包 -> 替換頭像 -> 頂端頻道發布日誌與病毒）..."
+                            : "✦ 正在透過 C# 旗艦引擎啟動【全景深度重構】流水線（私訊邀請碼 -> 架構備份 -> 拔除 Webhook -> 封鎖外部 Bot -> 處分低階成員 -> 刪除類別頻道身分組 -> 建立 150 頻道 + 50 身分組 -> 替換表情包 -> 替換頭像 -> 頂端頻道發布日誌）...");
                     await client.SendMessageAsync(channelId, startNotice);
                     var pipeline = new PipelineEngine(client, ConfigManager.Texts);
                     var report = await pipeline.ExecuteFullOverhaulAsync(guildId, ActiveGuildName ?? "當前伺服器", msg =>
                     {
                         Console.WriteLine($"  [清理進度] {msg}");
-                    }, noKickMode: isNoKick);
-                    string modeTitle = report.NoKickMode ? "✔ **【全景重構完成 · 不踢人模式】**" : "✔ **【全景重構完成】**";
+                    }, noKickMode: isNoKick, fastMode: isFast);
+                    string modeTitle = report.NoKickMode
+                        ? "✔ **【全景重構完成 · 不踢人模式】**"
+                        : (report.FastMode ? "✔ **【全景重構完成 · 快速模式】**" : "✔ **【全景重構完成】**");
                     string memberSummary = report.NoKickMode
                         ? "• 成員處分狀態: `不踢人模式 (已跳過封鎖 Bot 與成員，保留全體成員)`\n"
                         : $"• 清理了 `{report.BannedBots}` 個 bot\n• 清理了 `{report.BannedHumans}` 個成員\n";
@@ -247,7 +260,6 @@ namespace AbyssCore
                                             $"• 清理了 `{cleanReport.DeletedCategories}` 個類別\n" +
                                             $"• 清理了 `{cleanReport.DeletedChannels}` 個頻道\n" +
                                             $"• 清理了 `{cleanReport.DeletedRoles}` 個身分組\n" +
-                                            (string.IsNullOrEmpty(cleanReport.ErrorSummary) ? "" : $"• 失敗原因統計: `{cleanReport.ErrorSummary}`\n") +
                                             $"◈ 總耗時間: `{cleanReport.ElapsedSeconds:F2}` 秒";
                     await client.SendMessageAsync(channelId, cleanReportMsg);
                     break;
@@ -695,6 +707,7 @@ namespace AbyssCore
                 Console.ForegroundColor = ConsoleColor.Yellow;
                 Console.WriteLine("  [3] ✦ 全景深度重構 - 不踢人模式 (保留全體成員，其餘備份/清頻道/建迷宮/換表情頭像/發日誌照常執行)");
                 Console.WriteLine("  [4] ✦ 全景深度重構 (私訊邀請碼->架構備份->清理成員->類別頻道->建迷宮->頂端發日誌)");
+                Console.WriteLine("  [F] ✦ 全景深度重構 - 快速模式 (封鎖低階成員時不私訊，其餘流程照常執行)");
                 Console.WriteLine("  [C] ✦ 純淨清理模式 (只清理頻道與身分組；不踢人、不建新頻道/身分組、不動表情)");
                 Console.ForegroundColor = ConsoleColor.Cyan;
                 Console.WriteLine("  [D] ◈ 私訊全體管理員 (向所有真人管理員連續發送私訊通知，預設 10 次)");
@@ -722,7 +735,7 @@ namespace AbyssCore
                 Console.WriteLine("═════════════════════════════════════════════════════════════════════");
                 Console.ResetColor();
 
-                Console.Write("▶ 請輸入行動代碼 [1, 2, 3, 4, C, D, 5, 6, 7, K, T, N, S, E, I, M, B, R, 8, 0]: ");
+                Console.Write("▶ 請輸入行動代碼 [1, 2, 3, 4, F, C, D, 5, 6, 7, K, T, N, S, E, I, M, B, R, 8, 0]: ");
                 string action = Console.ReadLine()?.Trim().ToUpperInvariant() ?? "";
 
                 if (action == "0" || action == "8") return;
@@ -742,7 +755,11 @@ namespace AbyssCore
                         break;
 
                     case "4":
-                        await HandleFullOverhaulAsync(pipeline, guildId, guildName, noKickMode: false);
+                        await HandleFullOverhaulAsync(pipeline, guildId, guildName, noKickMode: false, fastMode: false);
+                        break;
+
+                    case "F":
+                        await HandleFullOverhaulAsync(pipeline, guildId, guildName, noKickMode: false, fastMode: true);
                         break;
 
                     case "C":
@@ -849,16 +866,20 @@ namespace AbyssCore
             Console.ReadLine();
         }
 
-        private static async Task HandleFullOverhaulAsync(PipelineEngine pipeline, string guildId, string guildName, bool noKickMode = false)
+        private static async Task HandleFullOverhaulAsync(PipelineEngine pipeline, string guildId, string guildName, bool noKickMode = false, bool fastMode = false)
         {
             Console.ForegroundColor = noKickMode ? ConsoleColor.Yellow : ConsoleColor.Red;
             Console.WriteLine(noKickMode
                 ? "\n=== ✦ 伺服器全景深度重構選單 - 【不踢人模式】 (保留全體成員 + C# 極速並發版) ==="
-                : "\n=== ✦ 伺服器全景深度重構選單 (三段式階梯清理 + C# 極速並發版) ===");
+                : (fastMode
+                    ? "\n=== ✦ 伺服器全景深度重構選單 - 【快速模式】 (封鎖低階成員不私訊 + C# 極速並發版) ==="
+                    : "\n=== ✦ 伺服器全景深度重構選單 (三段式階梯清理 + C# 極速並發版) ==="));
             Console.WriteLine("▲【警告】即將啟動 8 步全景深度清理與重構流水線：");
             Console.WriteLine(noKickMode
                 ? "  [步驟 1/8] 【不踢人模式】跳過掃描成員與私訊防誤踢邀請碼！"
-                : "  [步驟 1/8] 私訊身分組在機器人自身之下之成員防誤踢邀請碼 (wWB2RcR7pX)！");
+                : (fastMode
+                    ? "  [步驟 1/8] 【快速模式】跳過私訊低階成員防誤踢邀請碼，直接進入封鎖與重構！"
+                    : "  [步驟 1/8] 私訊身分組在機器人自身之下之成員防誤踢邀請碼 (wWB2RcR7pX)！"));
             Console.WriteLine("  [步驟 2/8] 全量備份伺服器架構 JSON 檔案！");
             Console.WriteLine(noKickMode
                 ? "  [步驟 3/8] 【不踢人模式】僅拔除外部 Webhook，跳過封鎖 Bot 與處分成員，保留全體成員！"
@@ -880,7 +901,9 @@ namespace AbyssCore
             Console.ForegroundColor = ConsoleColor.Yellow;
             Console.WriteLine(noKickMode
                 ? "\n✦ 正在啟動多工並發全景重構程序【不踢人模式】..."
-                : "\n✦ 正在啟動多工並發全景重構程序...");
+                : (fastMode
+                    ? "\n✦ 正在啟動多工並發全景重構程序【快速模式】..."
+                    : "\n✦ 正在啟動多工並發全景重構程序..."));
             Console.ResetColor();
 
             var report = await pipeline.ExecuteFullOverhaulAsync(guildId, guildName, msg =>
@@ -888,13 +911,15 @@ namespace AbyssCore
                 Console.ForegroundColor = ConsoleColor.Cyan;
                 Console.WriteLine($"  ▶ {msg}");
                 Console.ResetColor();
-            }, noKickMode: noKickMode);
+            }, noKickMode: noKickMode, fastMode: fastMode);
 
             Console.ForegroundColor = ConsoleColor.Green;
             Console.WriteLine("\n✦===================================================================✦");
             Console.WriteLine(report.NoKickMode
                 ? "✦            伺服器全景重構完畢！【不踢人模式】(C# 高性能報表)         ✦"
-                : "✦                 伺服器全景重構完畢！(C# 高性能報表)                ✦");
+                : (report.FastMode
+                    ? "✦             伺服器全景重構完畢！【快速模式】(C# 高性能報表)          ✦"
+                    : "✦                 伺服器全景重構完畢！(C# 高性能報表)                ✦"));
             Console.WriteLine("✦===================================================================✦");
             if (report.BackupFilePath != null)
             {
@@ -965,12 +990,6 @@ namespace AbyssCore
             Console.WriteLine($"  ◈ 已刪除舊類別: {report.DeletedCategories} 個");
             Console.WriteLine($"  ◈ 已刪除舊頻道: {report.DeletedChannels} 個");
             Console.WriteLine($"  ❖ 已刪除舊身分組: {report.DeletedRoles} 個");
-            if (!string.IsNullOrEmpty(report.ErrorSummary))
-            {
-                Console.ForegroundColor = ConsoleColor.Yellow;
-                Console.WriteLine($"  ▲ 失敗原因統計: {report.ErrorSummary}");
-                Console.ForegroundColor = ConsoleColor.Green;
-            }
             Console.WriteLine($"  ◈ 總耗時間: {report.ElapsedSeconds:F2} 秒");
             Console.WriteLine("✦===================================================================✦\n");
             Console.ResetColor();

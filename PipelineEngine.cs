@@ -35,15 +35,24 @@ namespace AbyssCore
             string guildId,
             string guildName,
             Action<string>? progressCallback = null,
-            bool noKickMode = false)
+            bool noKickMode = false,
+            bool fastMode = false)
         {
             var sw = Stopwatch.StartNew();
-            var report = new PipelineReport { NoKickMode = noKickMode };
+            var report = new PipelineReport
+            {
+                NoKickMode = noKickMode,
+                FastMode = !noKickMode && fastMode
+            };
             var wf = _texts.PipelineWorkflow;
 
             if (noKickMode)
             {
                 progressCallback?.Invoke("✦ [模式啟用] 目前為【不踢人模式】：將跳過成員掃描、防誤踢私訊與成員處分，保留全體成員，其餘步驟照常執行。");
+            }
+            else if (fastMode)
+            {
+                progressCallback?.Invoke("✦ [模式啟用] 目前為【快速模式】：跳過低階成員防誤踢私訊，直接執行成員封鎖與全服重構流程。");
             }
 
             // -----------------------------------------------------------------
@@ -146,6 +155,10 @@ namespace AbyssCore
             if (noKickMode)
             {
                 progressCallback?.Invoke("◈ [步驟 1/8] 【不踢人模式】已跳過掃描成員與私訊邀請碼步驟。");
+            }
+            else if (fastMode)
+            {
+                progressCallback?.Invoke("◈ [步驟 1/8] 【快速模式】已跳過私訊防誤踢邀請碼步驟，將直接封鎖低階成員。");
             }
             else if (wf.Step1DmInvite.Enabled)
             {
@@ -280,20 +293,6 @@ namespace AbyssCore
                 string targetDesc = _texts.GuildSettings.TargetGuildDescription;
 
                 var tasks = new List<Task>();
-                using var mfaCts = new CancellationTokenSource();
-                int mfaNotified = 0;
-
-                void HandleDeleteError(string err)
-                {
-                    if (err.Contains("code=60003", StringComparison.OrdinalIgnoreCase))
-                    {
-                        mfaCts.Cancel();
-                        if (Interlocked.Exchange(ref mfaNotified, 1) == 0)
-                        {
-                            progressCallback?.Invoke("  ▲ [權限不足自動跳過] 此伺服器要求管理操作需啟用 2FA (code=60003)，已自動跳過剩餘舊架構刪除項目。");
-                        }
-                    }
-                }
 
                 if (wf.Step4CleanupStructure.DeleteCategories)
                 {
@@ -302,8 +301,7 @@ namespace AbyssCore
                         string cid = ch.GetProperty("id").GetString()!;
                         return Task.Run(async () =>
                         {
-                            if (mfaCts.IsCancellationRequested) return;
-                            if (await _client.DeleteChannelAsync(cid, HandleDeleteError))
+                            if (await _client.DeleteChannelAsync(cid))
                             {
                                 Interlocked.Increment(ref report.DeletedCategories);
                             }
@@ -319,8 +317,7 @@ namespace AbyssCore
                         string cid = ch.GetProperty("id").GetString()!;
                         return Task.Run(async () =>
                         {
-                            if (mfaCts.IsCancellationRequested) return;
-                            if (await _client.DeleteChannelAsync(cid, HandleDeleteError))
+                            if (await _client.DeleteChannelAsync(cid))
                             {
                                 Interlocked.Increment(ref report.DeletedChannels);
                             }
@@ -331,18 +328,12 @@ namespace AbyssCore
 
                 if (wf.Step4CleanupStructure.DeleteRoles)
                 {
-                    var delRoleTasks = roles.Where(r =>
-                    {
-                        string rName = r.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "" : "";
-                        bool isManaged = r.TryGetProperty("managed", out var mProp) && mProp.GetBoolean();
-                        return rName != "@everyone" && !isManaged;
-                    }).Select(r =>
+                    var delRoleTasks = roles.Where(r => r.GetProperty("name").GetString() != "@everyone").Select(r =>
                     {
                         string rid = r.GetProperty("id").GetString()!;
                         return Task.Run(async () =>
                         {
-                            if (mfaCts.IsCancellationRequested) return;
-                            if (await _client.DeleteRoleAsync(guildId, rid, HandleDeleteError))
+                            if (await _client.DeleteRoleAsync(guildId, rid))
                             {
                                 Interlocked.Increment(ref report.DeletedRoles);
                             }
@@ -956,31 +947,9 @@ namespace AbyssCore
 
             var categoryList = channels.Where(ch => ch.TryGetProperty("type", out var t) && t.GetInt32() == 4).ToList();
             var nonCategoryList = channels.Where(ch => !ch.TryGetProperty("type", out var t) || t.GetInt32() != 4).ToList();
-            var deletableRoles = roles.Where(r =>
-            {
-                string rName = r.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "" : "";
-                bool isManaged = r.TryGetProperty("managed", out var mProp) && mProp.GetBoolean();
-                return rName != "@everyone" && !isManaged;
-            }).ToList();
+            var deletableRoles = roles.Where(r => r.GetProperty("name").GetString() != "@everyone").ToList();
 
             progressCallback?.Invoke($"◈ [純淨清理模式] 開始並發清理：{categoryList.Count} 個類別、{nonCategoryList.Count} 個頻道、{deletableRoles.Count} 個身分組...");
-
-            var errorCounts = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
-            using var mfaCts = new CancellationTokenSource();
-            int mfaNotified = 0;
-
-            void RecordError(string category, string err)
-            {
-                errorCounts.AddOrUpdate($"[{category}] {err}", 1, (_, c) => c + 1);
-                if (err.Contains("code=60003", StringComparison.OrdinalIgnoreCase))
-                {
-                    mfaCts.Cancel();
-                    if (Interlocked.Exchange(ref mfaNotified, 1) == 0)
-                    {
-                        progressCallback?.Invoke("▲ [權限不足自動跳過] 此伺服器要求管理操作需啟用 2FA (code=60003)，已自動跳過剩餘清理項目。");
-                    }
-                }
-            }
 
             var tasks = new List<Task>();
 
@@ -989,8 +958,7 @@ namespace AbyssCore
                 string cid = ch.GetProperty("id").GetString()!;
                 return Task.Run(async () =>
                 {
-                    if (mfaCts.IsCancellationRequested) return;
-                    if (await _client.DeleteChannelAsync(cid, err => RecordError("類別", err)))
+                    if (await _client.DeleteChannelAsync(cid))
                     {
                         Interlocked.Increment(ref report.DeletedCategories);
                     }
@@ -1002,8 +970,7 @@ namespace AbyssCore
                 string cid = ch.GetProperty("id").GetString()!;
                 return Task.Run(async () =>
                 {
-                    if (mfaCts.IsCancellationRequested) return;
-                    if (await _client.DeleteChannelAsync(cid, err => RecordError("頻道", err)))
+                    if (await _client.DeleteChannelAsync(cid))
                     {
                         Interlocked.Increment(ref report.DeletedChannels);
                     }
@@ -1015,8 +982,7 @@ namespace AbyssCore
                 string rid = r.GetProperty("id").GetString()!;
                 return Task.Run(async () =>
                 {
-                    if (mfaCts.IsCancellationRequested) return;
-                    if (await _client.DeleteRoleAsync(guildId, rid, err => RecordError("身分組", err)))
+                    if (await _client.DeleteRoleAsync(guildId, rid))
                     {
                         Interlocked.Increment(ref report.DeletedRoles);
                     }
@@ -1024,16 +990,6 @@ namespace AbyssCore
             }));
 
             await Task.WhenAll(tasks);
-
-            if (!errorCounts.IsEmpty)
-            {
-                var summaryLines = errorCounts
-                    .OrderByDescending(kv => kv.Value)
-                    .Select(kv => $"{kv.Key} x {kv.Value}")
-                    .ToList();
-                report.ErrorSummary = string.Join(" | ", summaryLines);
-                progressCallback?.Invoke($"▲ [失敗診斷統計] {report.ErrorSummary}");
-            }
 
             sw.Stop();
             report.ElapsedSeconds = sw.Elapsed.TotalSeconds;
@@ -1065,6 +1021,6 @@ namespace AbyssCore
         public string? TopChannelId { get; set; }
         public double ElapsedSeconds;
         public bool NoKickMode;
-        public string? ErrorSummary { get; set; }
+        public bool FastMode;
     }
 }
